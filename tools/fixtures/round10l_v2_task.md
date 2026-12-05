@@ -1,7 +1,7 @@
 样例和测试用：展示 card_version 2 的整套怎么排。真实任务单必须先走 UTA_STYLE.md 2.2 的三轮选择，不要把这份直接交给 Codex。
 UTA-TASK v2
 product: round10l
-style: ST02
+style: ST05
 scope: full
 cards: 23
 

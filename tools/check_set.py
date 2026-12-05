@@ -722,14 +722,14 @@ def check_scene_words(card, errs):
 
 
 def effective_style(card, pools):
-    """Share ST08's card scope between light validation and prompt emission."""
+    """Share ST02's card scope between light validation and prompt emission."""
     style = (pools or {}).get("style_row")
     scope = card.f("style_scope", "neutral")
     if scope not in ("neutral", "lifestyle"):
         return None, "style_scope 只能写 lifestyle 或 neutral"
-    if scope == "lifestyle" and (not style or style["id"] != "ST08"):
-        return None, "style_scope: lifestyle 只配任务头部 style: ST08"
-    if not style or style["id"] != "ST08":
+    if scope == "lifestyle" and (not style or style["id"] != "ST02"):
+        return None, "style_scope: lifestyle 只配任务头部 style: ST02"
+    if not style or style["id"] != "ST02":
         return style, None
     if scope != "lifestyle":
         return None, None
@@ -741,7 +741,7 @@ def effective_style(card, pools):
             or not card.is_none("effect")
             or card.f("shot_size") == "extreme_close"
             or card.f("product_view") == "cutaway"):
-        return None, "ST08 只用于有露脸人物和宠物的生活场景副图或 A+ scene；不用于主图、模块小格或功能证据图"
+        return None, "ST02 只用于有露脸人物和宠物的生活场景副图或 A+ scene；不用于主图、模块小格或功能证据图"
     return style, None
 
 
