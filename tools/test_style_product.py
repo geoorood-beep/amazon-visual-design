@@ -45,11 +45,26 @@ class StyleProductTest(unittest.TestCase):
                                           "package_version": "example-v1", "assets": list(self.assets.values()),
                                           "routing": {"geometry": geometry, "pump_assembly": detail,
                                                       "function_evidence": ["VD4-motion"], "provenance_only": ["retired"]}}))
+        for sku, status in (("FOUNTAIN-TEST", "approved"), ("FOUNTAIN-DRAFT", "draft")):
+            directory = self.repo / sku
+            directory.mkdir()
+            path = directory / "front.png"
+            path.write_bytes(f"approved front for {sku}".encode())
+            index = {"schema": "uta-product-assets/v1", "sku": sku, "status": status, "configuration": "steel",
+                     "package_version": "generic-v1", "routing": {"geometry": ["front"]}, "assets": [
+                         {"id": "front", "role": "geometry", "view": "front", "camera": "eye_level",
+                          "state": "assembled", "path": path.name, "sha256": digest(path)}]}
+            (directory / "asset-index.json").write_text(json.dumps(index))
         self.git("add", ".")
         self.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "test product bundle")
         env = patch.dict(os.environ, {"UTA_PRODUCT_LIBRARY": str(self.repo)})
         env.start()
         self.addCleanup(env.stop)
+        head = subprocess.check_output(["git", "-C", str(self.repo), "rev-parse", "HEAD"], text=True).strip()
+        self.git("update-ref", "refs/remotes/origin/main", head)
+        remote = patch("product_library._remote_main", return_value=head)
+        remote.start()
+        self.addCleanup(remote.stop)
 
     def git(self, *args):
         subprocess.run(["git", "-C", str(self.repo), *args], check=True, capture_output=True)
@@ -59,14 +74,66 @@ class StyleProductTest(unittest.TestCase):
         path.write_bytes(f"test asset {key}".encode())
         return {"id": key, "role": role, "path": path.name, "sha256": digest(path), **fields}
 
-    def task(self, ref="product-library:PW002-S/V01"):
+    def task(self, ref="product-library:PW002-S/V01", *, product="pw002_s", sku=None):
         sample = (ROOT / "tools" / "fixtures" / "round10l_v2_task.md").read_text()
         main = sample.split("\n=== cards/round10l/S1", 1)[0]
-        main = main.replace("products/round10l/ref/front_high.png", ref).replace("round10l", "pw002_s")
+        main = main.replace("round10l", product).replace(f"products/{product}/ref/front_high.png", ref)
         main = main.replace("scope: full", "scope: patch").replace("cards: 23", "cards: 1")
+        if sku:
+            main = main.replace("scope: patch", f"scope: patch\nsku: {sku}")
         path = self.root / "task.md"
         path.write_text(main)
         return path
+
+    def test_generic_registered_sku_selects_library_and_never_local_override(self):
+        output = io.StringIO()
+        task = self.task("none", product="round10l", sku="FOUNTAIN-TEST")
+        compiled = self.root / "compiled.md"
+        self.assertEqual(check_set.run(task, emit=compiled, root=ROOT, out=output), 0, output.getvalue())
+        _, [(_, body)], errors = check_card.parse_task(compiled.read_text())
+        self.assertFalse(errors)
+        card = self.root / "M1_white.md"
+        card.write_text(body)
+        errors, _, context = check_card.validate(card, {})
+        self.assertFalse(errors, errors)
+        self.assertEqual(Path(context["attach"][0][1]), (self.repo / "FOUNTAIN-TEST" / "front.png").resolve())
+        card.write_text(body.replace("product-library:FOUNTAIN-TEST/front", "products/round10l/ref/front_high.png"))
+        errors, _, _ = check_card.validate(card, check_card.load_index())
+        self.assertIn("Use product-library:<exact SKU>/<asset ID>", " ".join(errors))
+        old_views = ROOT / "products" / "round10l" / "ref_views.csv"
+        self.assertEqual(check_set.run(task, root=ROOT, views_path=old_views, out=output), 2)
+        self.assertIn("cannot override the shared product library", output.getvalue())
+
+    def test_generic_fallback_requires_verified_absence(self):
+        output = io.StringIO()
+        local_ref = "products/round10l/ref/front_high.png"
+        absent = self.task(local_ref, product="round10l", sku="FOUNTAIN-ABSENT")
+        self.assertEqual(check_set.run(absent, root=ROOT, out=output), 0, output.getvalue())
+        self.assertIn("FOUNTAIN-ABSENT design_manuscript", output.getvalue())
+        with patch.dict(os.environ, {"UTA_PRODUCT_LIBRARY": ""}), patch("product_library.Path.home", return_value=self.root):
+            self.assertEqual(check_set.run(absent, root=ROOT, out=output), 2)
+            self.assertIn("UTA_PRODUCT_LIBRARY", output.getvalue())
+        draft = self.task(local_ref, product="round10l", sku="FOUNTAIN-DRAFT")
+        self.assertEqual(check_set.run(draft, root=ROOT, out=output), 2)
+        self.assertIn("not the approved SKU bundle", output.getvalue())
+
+    def test_generic_formal_lock_requires_catalog_pin(self):
+        library = style_product.load_product_library("FOUNTAIN-TEST")
+        identity = {"sku": library.sku, "configuration": library.configuration, "baseline_version": library.version}
+        view = {"view": "front", "camera": "eye_level", "state": "assembled"}
+        plan = {"schema": "uta-product-lock/v1", "workflow": "style", "rules_version": check_set.PRODUCT_LOCK_VERSION,
+                **identity, "product_key": "round10l", "producer": "tester", "baseline_approved_by": "reviewer",
+                "assets": {"shape": {**library.resolve("front"), **identity, "version": library.version}},
+                "required_checks": {"shape": {"role": "geometry", "required_visible": False}},
+                "units": {"S1": {**view, "route": "reference", "references": ["shape"],
+                                 "checks": {"shape": {"required_visible": False, "assets": ["shape"]}}}}}
+        path = self.root / "generic-lock.json"
+        path.write_text(json.dumps(plan))
+        with self.assertRaisesRegex(LockError, "differs from approved product library version or revision"):
+            load_lock(path, workflow="style")
+        plan["library"] = library.pin
+        path.write_text(json.dumps(plan))
+        self.assertEqual(load_lock(path, workflow="style")["_style_library"].pin, library.pin)
 
     def test_selected_file_reaches_the_card_and_old_path_is_rejected(self):
         compiled = self.root / "compiled.md"
@@ -89,7 +156,7 @@ class StyleProductTest(unittest.TestCase):
     def test_library_is_required_and_provenance_is_unselectable(self):
         with self.assertRaisesRegex(LockError, "provenance-only"):
             style_product.resolve_reference("product-library:PW002-S/retired")
-        with patch.dict(os.environ, {"UTA_PRODUCT_LIBRARY": ""}):
+        with patch.dict(os.environ, {"UTA_PRODUCT_LIBRARY": ""}), patch("product_library.Path.home", return_value=self.root):
             output = io.StringIO()
             self.assertEqual(check_set.run(self.task(), root=ROOT, out=output), 2)
             self.assertIn("UTA_PRODUCT_LIBRARY", output.getvalue())

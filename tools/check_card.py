@@ -112,7 +112,7 @@ MODULE_KEYS = [
     "headline", "subtitle", "hero_number", "panels", "lines", "refs",
 ]
 OPTIONAL_KEYS = ["module", "label", "panels", "lines", "edition", "tone", "eyebrow", "fix", "seam", "product_source",
-                 "render_ref", "product_lock", "product_library_sha256"]
+                 "render_ref", "product_lock", "sku", "product_library_sha256", "product_library_commit"]
 ALL_KEYS = set(IMAGE_KEYS) | set(MODULE_KEYS) | set(OPTIONAL_KEYS)
 ENGLISH_FIELDS = [
     "evidence", "human_action", "pet", "pet_action", "scene", "light",
@@ -328,7 +328,7 @@ def check_baseline_gate(product, errors, warnings):
         )
 
 
-def print_baseline(product, photos_dir=None):
+def print_baseline(product, photos_dir=None, sku=None):
     """Print the attach list and one prompt per baseline view. Return an exit code."""
     errors = []
     _facts, identity, _forbidden, geometry = load_product(product, errors)
@@ -337,12 +337,17 @@ def print_baseline(product, photos_dir=None):
         for error in errors:
             print(f"  - {error}")
         return 1
-    if product == style_product.PRODUCT_KEY:
+    try:
+        sku = style_product.exact_sku(ROOT, product, sku)
+        library, catalog = style_product.resolve_product_source(sku) if sku else (None, None)
+    except (ValueError, OSError) as exc:
+        print(f"FAIL  {exc}")
+        return 1
+    if library:
         if photos_dir:
-            print("FAIL  PW002-S: use the shared product library for approved views")
+            print(f"FAIL  {sku}: use the shared product library for approved views")
             return 1
         try:
-            library = style_product.load_product_library(style_product.SKU)
             views = [library.resolve(asset_id) for asset_id, row in library.assets.items() if row["role"] == "geometry"]
         except (ValueError, OSError) as exc:
             print(f"FAIL  {exc}")
@@ -351,6 +356,8 @@ def print_baseline(product, photos_dir=None):
         for row in views:
             print(f"{row['id']}  {row['path']}")
         return 0
+    if sku:
+        print(f"PRODUCT SOURCE {sku} design_manuscript — absent from verified catalog {catalog}")
     product_dir = ROOT / "products" / product
     parts = md_section_bullets(read(product_dir / "PRODUCT.md"), "Parts (prompt)")
     photos_dir = Path(photos_dir) if photos_dir else product_dir / "photos"
@@ -464,7 +471,7 @@ def check_words(fields, key, limit, errors):
         errors.append(f"{key} has more than {limit} words")
 
 
-def check_refs(refs, allowed_slots, product, index, errors, library_sha256=None):
+def check_refs(refs, allowed_slots, product, index, errors, library=None):
     """Validate reference lines. Return the attach list [(slot, path, purpose)]."""
     attach = []
     for slot_name in ("product", "anchor", "expression", "layout"):
@@ -483,11 +490,8 @@ def check_refs(refs, allowed_slots, product, index, errors, library_sha256=None)
             errors.append(f"ref {slot_name}: say what to take from it after '|'")
         elif CJK.search(purpose):
             errors.append(f"ref {slot_name}: the purpose after '|' must be in English")
-        if slot_name == "product" and product == style_product.PRODUCT_KEY:
+        if slot_name == "product" and library:
             try:
-                library = style_product.load_product_library(style_product.SKU)
-                if library_sha256 != library.index_sha256:
-                    raise ValueError("PW002-S: product library version missing or changed; compile the task again")
                 asset = style_product.resolve_reference(clean, library)
                 if asset["role"] not in {"geometry", "detail"}:
                     raise ValueError(f"{clean}: the card's primary reference must be product geometry or a part")
@@ -519,9 +523,31 @@ def check_refs(refs, allowed_slots, product, index, errors, library_sha256=None)
     return attach
 
 
-def validate(path, index):
+def card_library(fields, refs, lock):
+    registered = refs.get("product")
+    references = [registered[0]] if registered else []
+    sku = style_product.exact_sku(ROOT, fields.get("product", ""), fields.get("sku"), references)
+    version = fields.get("product_library_sha256")
+    commit = fields.get("product_library_commit")
+    if lock:
+        if sku and sku != lock["sku"]:
+            raise ValueError("image card SKU differs from the formal product lock")
+        library = lock["_style_library"]
+    elif sku:
+        pin = {"git_commit": commit, "index_sha256": version} if commit else None
+        library = style_product.load_product_library(sku, pin=pin)
+    else:
+        library = None
+    if library and (version != library.index_sha256 or (commit and commit != library.git_commit)):
+        raise ValueError(f"{library.sku}: product library version missing or changed; compile the task again")
+    if not library and (version or commit):
+        raise ValueError("The card claims a product library revision without a verified SKU package")
+    return library
+
+
+def validate(path, index, *, lock=None, parsed=None):
     """Return (errors, warnings, context). context is None when the card is unusable."""
-    fields, refs, errors = parse_card(path)
+    fields, refs, errors = parsed if parsed is not None else parse_card(path)
     warnings = []
     if errors and not fields:
         return errors, warnings, None
@@ -560,8 +586,13 @@ def validate(path, index):
     source = (fields.get("product_source") or "generate").strip()
     if source not in ("render_ref", "generate"):
         errors.append("product_source must be render_ref or generate (UTA_STYLE.md 1.18)")
-    if fields.get("product") == style_product.PRODUCT_KEY and source != "generate":
-        errors.append("PW002-S: use the shared product library for approved geometry")
+    if kind != "P" or is_panel or module == "scene":
+        try:
+            look["library"] = card_library(fields, refs, lock)
+            if look["library"] and source != "generate":
+                errors.append(f"{look['library'].sku}: use the shared product library for approved geometry")
+        except (ValueError, OSError) as exc:
+            errors.append(str(exc))
     render_ref = (fields.get("render_ref") or "").split("|")[0].strip()
     if source == "render_ref" and not render_ref:
         errors.append("product_source: render_ref needs a render_ref line (written by check_set.py)")
@@ -628,9 +659,13 @@ def validate_image(path, fields, refs, errors, warnings, kind, is_panel, look, i
 
     product = fields["product"]
     facts, identity, product_forbidden, geometry = load_product(product, errors)
-    if not any("PRODUCT.md" in e for e in errors):
+    library = look.get("library")
+    if not library and not any("PRODUCT.md" in e for e in errors):
         check_baseline_gate(product, errors, warnings)
-    if fields["product"] and not geometry and not any("PRODUCT.md" in e for e in errors):
+    if library and library.sku != style_product.SKU:
+        identity = [f"Use the approved images of exact SKU {library.sku} for every product feature."]
+        geometry = ["Preserve the photographed proportions, shape, parts and labels from the attached reference."]
+    if not library and fields["product"] and not geometry and not any("PRODUCT.md" in e for e in errors):
         warnings.append(
             f"products/{product}/PRODUCT.md has no 'Geometry (prompt)' bullets: "
             "size, outline and parts are not locked (UTA_STYLE 1.11)"
@@ -712,7 +747,7 @@ def validate_image(path, fields, refs, errors, warnings, kind, is_panel, look, i
         allowed_slots |= {"anchor", "expression"}
     if kind == "P" and not is_panel:
         allowed_slots.add("layout")
-    attach = check_refs(refs, allowed_slots, product, index, errors, fields.get("product_library_sha256"))
+    attach = check_refs(refs, allowed_slots, product, index, errors, library)
     if refs.get("product") is None:
         errors.append("ref product is required")
     if refs.get("expression") is not None and is_none(fields["pet"]):
@@ -1266,23 +1301,28 @@ def apply_product_lock(context, lock):
 
 
 def validate_with_lock(target, index, product_lock=None, locks=None):
-    errors, warnings, context = validate(target, index)
-    if context and not errors:
-        fields = context["fields"]
-        if fields.get("product_lock") == "formal" and not product_lock:
-            errors.append("a formal card requires --product-lock")
-        if product_lock:
-            try:
-                sku = fields["product"]
-                lock = None if locks is None else locks.get(sku)
-                if lock is None:
-                    lock = get_product_lock(product_lock, sku)
-                    if locks is not None:
-                        locks[sku] = lock
-                apply_product_lock(context, lock)
-                context["product_lock_path"] = Path(product_lock).resolve()
-            except (OSError, ValueError) as exc:
-                errors.append(str(exc))
+    parsed = parse_card(target)
+    fields, _, errors = parsed
+    lock = None
+    if fields.get("product_lock") == "formal" and not product_lock:
+        errors.append("a formal card requires --product-lock")
+    if product_lock and not errors:
+        try:
+            product = fields.get("product", "")
+            lock = None if locks is None else locks.get(product)
+            if lock is None:
+                lock = get_product_lock(product_lock, product)
+                if locks is not None:
+                    locks[product] = lock
+        except (OSError, ValueError) as exc:
+            return [str(exc)], [], None
+    errors, warnings, context = validate(target, index, lock=lock, parsed=parsed)
+    if context and not errors and lock:
+        try:
+            apply_product_lock(context, lock)
+            context["product_lock_path"] = Path(product_lock).resolve()
+        except (OSError, ValueError) as exc:
+            errors.append(str(exc))
     return errors, warnings, context
 
 
@@ -1291,6 +1331,9 @@ def run_task(task_file, index, product_lock=None):
     product, cards, errors = parse_task(task)
     header = task.split("===", 1)[0]
     formal = re.search(r"^product_lock:\s*formal\s*$", header, re.M)
+    sku_lines = re.findall(r"^sku[ \t]*:[ \t]*([^\r\n]*)", header, re.M)
+    if len(sku_lines) > 1 or (sku_lines and not sku_lines[0].strip()):
+        errors.append("task header requires one exact SKU value")
     if formal and not product_lock:
         errors.append("a formal task requires --product-lock")
     lock = None
@@ -1301,6 +1344,7 @@ def run_task(task_file, index, product_lock=None):
             errors.append(str(exc))
     slots = set()
     if not errors:
+        updated_cards = []
         for rel, body in cards:
             fields = dict(
                 line.split(":", 1) for line in body.splitlines() if ":" in line and not line.startswith(" ")
@@ -1312,6 +1356,14 @@ def run_task(task_file, index, product_lock=None):
                 errors.append(f"{rel}: file name must start with its slot '{slot}_'")
             if fields.get("product", "").strip() not in ("", product):
                 errors.append(f"{rel}: card product differs from the task product '{product}'")
+            if sku_lines:
+                sku = sku_lines[0].strip()
+                if "sku" not in fields:
+                    body = body.replace("---\n", f"---\nsku: {sku}\n", 1)
+                elif fields["sku"].strip() != sku:
+                    errors.append(f"{rel}: card SKU differs from the task SKU '{sku}'")
+            updated_cards.append((rel, body))
+        cards = updated_cards
         if lock and slots != lock["units"].keys():
             errors.append("formal cards must cover exactly the declared product lock units")
     if errors:
@@ -1374,10 +1426,13 @@ def main():
     parser.add_argument("--set", action="store_true", help="check every card in a folder")
     parser.add_argument("--task", action="store_true", help="split a task sheet into cards and check them")
     parser.add_argument("--baseline", action="store_true", help="shape baseline renders for a product id (UTA_STYLE 1.12)")
+    parser.add_argument("--sku", help="the exact SKU for --baseline lookup")
     parser.add_argument("--product-lock", help="the formal product lock JSON")
     args = parser.parse_args()
     if args.baseline:
-        return print_baseline(args.target)
+        return print_baseline(args.target, sku=args.sku)
+    if args.sku is not None:
+        parser.error("--sku is for --baseline; set sku: in the task or image card")
 
     target = Path(args.target)
     if not target.is_absolute():

@@ -11,17 +11,44 @@ from pathlib import Path, PurePosixPath
 from product_lock import LockError, check_file
 
 LIBRARY_ENV = "UTA_PRODUCT_LIBRARY"
-LIBRARY_SKUS = {"PW002-S"}
 SKU_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+COMMIT_PATTERN = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
+MAIN_REF = "refs/heads/main"
 GITHUB_ORIGIN = re.compile(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/|git://github\.com/)geoorood-beep/product(?:\.git)?/?", re.IGNORECASE)
 
 
-def _git(root, *args):
+def _git(root, *args, error="Product library requires a readable Git checkout of geoorood-beep/product"):
     try:
-        return subprocess.run(["git", "-C", str(root), *args], check=True,
-                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10).stdout
+        return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True,
+                              env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}, timeout=20).stdout
     except (OSError, subprocess.SubprocessError) as exc:
-        raise LockError("Product library requires a readable Git checkout of geoorood-beep/product") from exc
+        raise LockError(error) from exc
+
+
+def _remote_main(root):
+    raw = _git(root, "ls-remote", "--exit-code", "origin", MAIN_REF,
+               error="Cannot verify access to the canonical GitHub product repository main branch")
+    fields = raw.decode("ascii").split()
+    if len(fields) != 2 or not COMMIT_PATTERN.fullmatch(fields[0]) or fields[1] != MAIN_REF:
+        raise LockError("Cannot determine the canonical GitHub product main revision")
+    return fields[0]
+
+
+def _sku_in_tree(root, commit, sku):
+    entries = _git(root, "ls-tree", "-z", commit).split(b"\0")
+    similar = []
+    for entry in filter(None, entries):
+        metadata, name = entry.split(b"\t", 1)
+        name = os.fsdecode(name)
+        if name == sku:
+            if metadata.split()[1] != b"tree":
+                raise LockError(f"{sku}: canonical SKU path is not a product directory")
+            return True
+        if name.casefold() == sku.casefold():
+            similar.append(name)
+    if similar:
+        raise LockError(f"{sku}: exact SKU spelling required; catalog contains {', '.join(similar)}")
+    return False
 
 
 def _asset_role(asset):
@@ -33,16 +60,13 @@ def _asset_role(asset):
 
 
 class ProductLibrary:
-    def __init__(self, root, sku):
+    def __init__(self, root, sku, commit):
         index_path = root / sku / "asset-index.json"
-        git_root = Path(os.fsdecode(_git(root, "rev-parse", "--show-toplevel").rstrip(b"\n"))).resolve()
-        origin = _git(root, "remote", "get-url", "origin").decode("utf-8").strip()
-        if git_root != root or not GITHUB_ORIGIN.fullmatch(origin):
-            raise LockError("Product library root must be the geoorood-beep/product checkout")
-        self.git_commit = _git(root, "rev-parse", "HEAD").decode("ascii").strip()
+        self.git_commit = commit
         entry = f"{sku}/asset-index.json"
-        raw = index_path.read_bytes()
-        if raw != _git(root, "show", f"{self.git_commit}:{entry}"):
+        raw = _git(root, "show", f"{commit}:{entry}",
+                   error=f"{sku}: product directory exists without a committed asset-index.json")
+        if not index_path.is_file() or index_path.read_bytes() != raw:
             raise LockError(f"{sku}: product asset index changed outside the checked-out revision")
         index = json.loads(raw)
         if (not isinstance(index, dict) or index.get("schema") != "uta-product-assets/v1" or
@@ -132,41 +156,76 @@ class ProductLibrary:
                 raise LockError(f"{self.sku}/{key}: submitted product asset differs from the approved original")
 
 
-def load_product_library(sku, root=None):
-    """Require the canonical bundle for registered SKUs and retain other existing workflows."""
+def resolve_product_source(sku, root=None, *, configuration=None, baseline_version=None, pin=None):
+    """Return (approved library or None, catalog commit), with None only for verified absence."""
     if not isinstance(sku, str) or not SKU_PATTERN.fullmatch(sku):
         raise LockError("Product library requires an exact SKU")
-    if sku.upper() in LIBRARY_SKUS and sku not in LIBRARY_SKUS:
-        raise LockError(f"Use the exact product library SKU {sku.upper()}")
     configured_root = root or os.getenv(LIBRARY_ENV)
     if not configured_root:
-        if sku in LIBRARY_SKUS:
+        default_root = Path.home() / "Documents" / "UTA-Product"
+        if not default_root.is_dir():
             raise LockError(f"{sku}: set {LIBRARY_ENV} to the approved product repository checkout")
-        return None
+        configured_root = default_root
     root = Path(configured_root).expanduser().resolve()
-    index = root / sku / "asset-index.json"
-    if not index.is_file():
-        if sku in LIBRARY_SKUS:
-            raise LockError(f"{sku}: approved product library index not found in the checkout")
-        return None
-    return ProductLibrary(root, sku)
+    git_root = Path(os.fsdecode(_git(root, "rev-parse", "--show-toplevel").rstrip(b"\n"))).resolve()
+    origin = _git(root, "config", "--get", "remote.origin.url").decode("utf-8").strip()
+    if git_root != root or not GITHUB_ORIGIN.fullmatch(origin):
+        raise LockError("Product library root must be the geoorood-beep/product checkout")
+
+    if pin is None:
+        commit = _remote_main(root)
+        if _git(root, "rev-parse", "HEAD").decode("ascii").strip() != commit:
+            raise LockError(f"{sku}: product checkout is stale or on the wrong revision; sync to verified GitHub main")
+    else:
+        commit = pin.get("git_commit") if isinstance(pin, dict) else None
+        if not isinstance(commit, str) or not COMMIT_PATTERN.fullmatch(commit):
+            raise LockError(f"{sku}: invalid pinned product catalog revision")
+        _git(root, "merge-base", "--is-ancestor", commit, "refs/remotes/origin/main",
+             error=f"{sku}: pinned product catalog revision is not in the fetched GitHub main history")
+
+    if not _sku_in_tree(root, commit, sku):
+        if pin is not None:
+            raise LockError(f"{sku}: SKU is missing from the pinned product revision")
+        return None, commit
+
+    library = ProductLibrary(root, sku, commit)
+    if pin is not None and pin != library.pin:
+        raise LockError(f"{sku}: formal lock differs from approved product library version or revision")
+    if configuration is not None and configuration != library.configuration:
+        raise LockError(f"{sku}: requested configuration differs from the approved product package")
+    if baseline_version is not None and baseline_version != library.version:
+        raise LockError(f"{sku}: requested baseline version differs from the approved product package")
+    return library, commit
+
+
+def load_product_library(sku, root=None, *, configuration=None, baseline_version=None, pin=None):
+    library, _ = resolve_product_source(sku, root, configuration=configuration,
+                                        baseline_version=baseline_version, pin=pin)
+    return library
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sku", required=True)
-    parser.add_argument("--root", help=f"Product repository checkout, defaults to {LIBRARY_ENV}")
+    parser.add_argument("--root", help=f"Product repository checkout, defaults to {LIBRARY_ENV} or ~/Documents/UTA-Product")
+    parser.add_argument("--lookup", action="store_true", help="Return the verified source decision")
+    parser.add_argument("--configuration", help="Require this approved configuration")
+    parser.add_argument("--baseline-version", help="Require this approved product package version")
     parser.add_argument("--asset", action="append", help="Select an asset ID, repeat to select multiple")
     args = parser.parse_args(argv)
     try:
-        library = load_product_library(args.sku, args.root)
+        library, commit = resolve_product_source(args.sku, args.root, configuration=args.configuration,
+                                                 baseline_version=args.baseline_version)
         if library is None:
-            raise LockError(f"{args.sku}: no approved library entry; use its existing intake")
-        selected = {key: library.resolve(key) for key in (args.asset or library.assets)}
-        output = {"sku": library.sku, "configuration": library.configuration,
-                  "baseline_version": library.version, "library": library.pin,
-                  "dimensions_mm": library.dimensions_mm, "approval": library.approval,
-                  "assets": selected}
+            if not args.lookup:
+                raise LockError(f"{args.sku}: exact SKU directory absent from verified GitHub main; use design manuscript intake")
+            output = {"source": "design_manuscript", "sku": args.sku, "catalog_commit": commit}
+        else:
+            asset_ids = args.asset if args.lookup else args.asset or library.assets
+            selected = {key: library.resolve(key) for key in (asset_ids or ())}
+            output = {"source": "github_product", "sku": library.sku, "catalog_commit": commit,
+                      "configuration": library.configuration, "baseline_version": library.version, "library": library.pin,
+                      "dimensions_mm": library.dimensions_mm, "approval": library.approval, "assets": selected}
         print(json.dumps(output, ensure_ascii=False, indent=2))
         return 0
     except (LockError, TypeError, ValueError, OSError) as exc:

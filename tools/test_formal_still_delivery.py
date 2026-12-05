@@ -3,6 +3,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import check_set
 import product_lock
@@ -11,6 +12,9 @@ import review_form
 
 class FormalStillDeliveryTest(unittest.TestCase):
     def setUp(self):
+        catalog = patch("style_product.resolve_product_source", return_value=(None, "verified-absence"))
+        catalog.start()
+        self.addCleanup(catalog.stop)
         try:
             from PIL import Image
         except ImportError:

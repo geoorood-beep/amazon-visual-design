@@ -3,12 +3,16 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from product_lock import LockError, check_exports, check_inputs, compose_still, digest, load_lock, SCHEMA
 
 
 class ProductLockTest(unittest.TestCase):
     def setUp(self):
+        catalog = patch("style_product.resolve_product_source", return_value=(None, "verified-absence"))
+        catalog.start()
+        self.addCleanup(catalog.stop)
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)

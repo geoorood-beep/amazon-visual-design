@@ -190,7 +190,7 @@ def load_lock(path, *, workflow, rules_version=None, sku=None, product_key=None)
         from style_product import verify_lock
 
         try:
-            verify_lock(data)
+            data["_style_library"], data["_style_catalog_commit"] = verify_lock(data)
         except ValueError as exc:
             raise LockError(str(exc)) from exc
     return data

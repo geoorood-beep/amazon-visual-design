@@ -40,7 +40,7 @@ POOL_FIELDS = ["evidence_id", "scene_id", "pet_id", "person_id", "person_mood_id
 FACE_SHOWN = {"half_body", "full_body", "group"}
 CAM_FIELDS = ("cam_az", "cam_el", "cam_focal")  # the same as product_model.CAM_FIELDS (1.18)
 V2_ONLY_FIELDS = (set(V2_IMAGE_FIELDS) | {"beat", "story", "product_state", "effect", "lens", "chapter", "techniques", "style_scope"}
-                  | set(POOL_FIELDS) | set(CAM_FIELDS))
+                  | {"sku"} | set(POOL_FIELDS) | set(CAM_FIELDS))
 STORYLINE_FILE = os.path.join("references", "storylines.csv")
 STORY_CHAPTERS = ("none", "time", "space", "arc", "role")
 DEFAULT_STORYLINE = "SL5"
@@ -318,7 +318,10 @@ def parse_task(text):
             key, sep, val = line.partition(":")
             if not sep:
                 raise TaskError("头部第 %d 行看不懂：%s" % (i + 1, line))
-            header[key.strip()] = val.strip()
+            key = key.strip()
+            if key in header and key in {"product", "sku", "configuration", "baseline_version"}:
+                raise TaskError(f"头部重复填写 {key}")
+            header[key] = val.strip()
         i += 1
     cards = []
     while i < len(lines):
@@ -390,14 +393,37 @@ def load_views(path):
     return rows
 
 
-def load_product_views(root, product, override=None):
-    """Validate the managed SKU's Style metadata against the only active source."""
+def load_product_views(root, product, override=None, *, source=None):
+    """Use the approved catalog when found and keep the local route after absence."""
     path = os.path.join(root, "products", product, "ref_views.csv")
-    if product != style_product.PRODUCT_KEY:
-        return load_views(override or path), None
+    if source is None:
+        sku = style_product.exact_sku(root, product)
+        source = style_product.resolve_product_source(sku) if sku else (None, None)
+    library, _ = source
+    if library is None:
+        rows = load_views(override or path)
+        if any(row["path"].startswith("product-library:") for row in rows):
+            raise TaskError("产品库中没有该 SKU。先用同款设计文稿登记可用的本地参考图。")
+        return rows, None
     if override:
-        raise TaskError("PW002-S: --views cannot override the shared product library")
-    library = style_product.load_product_library(style_product.SKU)
+        raise TaskError(f"{library.sku}: --views cannot override the shared product library")
+    if product != style_product.PRODUCT_KEY:
+        rows = []
+        for asset_id, asset in library.assets.items():
+            if asset["role"] not in {"geometry", "detail"}:
+                continue
+            view, camera, state = style_product.camera_fields(asset)
+            if view not in PRODUCT_VIEWS or camera not in CAMERA_V2 or not state:
+                continue
+            parts = asset.get("parts", ["whole"] if asset["role"] == "geometry" else [])
+            if not isinstance(parts, list) or not all(isinstance(part, str) for part in parts):
+                raise TaskError(f"{asset_id}: catalog parts must be a list of part names")
+            library.resolve(asset_id)
+            rows.append({"path": f"product-library:{library.sku}/{asset_id}", "view": view, "cameras": [camera],
+                         "parts": parts, "checked": True, "state": state})
+        if not rows:
+            raise TaskError(f"{library.sku}: approved library has no compatible Style camera references")
+        return rows, library
     rows = load_views(path)
     for row in rows:
         asset = style_product.resolve_reference(row["path"], library)
@@ -796,14 +822,20 @@ def check_card_v2(card, views, pools=None, evidence=None, grants=None, claims=No
     if style_error:
         errs.append(style_error)
     kind = card.kind
-    if (pools or {}).get("product_library") and (card.is_image or kind == "main"):
+    library = (pools or {}).get("product_library")
+    if library and (card.is_image or kind == "main"):
         ref = product_ref_path(card)
         state = reference_state(card, pools)
         if ref and ref != "none" and not any(row["path"] == ref and row["state"] == state for row in views):
-            errs.append(f"{ref}: use an active PW002-S library asset for the card's product state")
+            errs.append(f"{ref}: use an active {library.sku} library asset for the card's product state")
         if not any(row["state"] == state for row in views):
-            errs.append(f"PW002-S: no active product reference for {state}")
-        if (card.f("product_view"), card.f("camera")) == ("side_three_quarter", "eye_level"):
+            errs.append(f"{library.sku}: no active product reference for {state}")
+        if library.sku != style_product.SKU and card.is_image:
+            view, camera = card.f("product_view"), card.f("camera")
+            if not any(row["state"] == state and row["view"] == view and camera in row["cameras"] and
+                       (ref in ("", "none") or row["path"] == ref) for row in views):
+                errs.append(f"{library.sku}: no approved reference for {view}/{camera}/{state}")
+        if library.sku == style_product.SKU and (card.f("product_view"), card.f("camera")) == ("side_three_quarter", "eye_level"):
             if not any(row["state"] == state and row["view"] == "side_three_quarter" and
                        "eye_level" in row["cameras"] for row in views):
                 errs.append("PW002-S: V07 已停用，侧 45° 平视缺批准的同机位参考")
@@ -1774,6 +1806,10 @@ def compile_card(card, pools=None):
 
 def emit_task(path, product, cards, pools=None, formal=False):
     lines = ["UTA-TASK v1", "product: %s" % product, "cards: %d" % len(cards)]
+    sku = (pools or {}).get("sku")
+    library = (pools or {}).get("product_library")
+    if sku:
+        lines.append(f"sku: {sku}")
     if formal:
         lines.append("product_lock: formal")
         lines.append("rules_version: %s" % PRODUCT_LOCK_VERSION)
@@ -1783,8 +1819,11 @@ def emit_task(path, product, cards, pools=None, formal=False):
         lines.append("---")
         if formal:
             lines.append("product_lock: formal")
-        if (pools or {}).get("product_library") and (c.is_image or c.kind == "main"):
-            lines.append("product_library_sha256: %s" % pools["product_library"].index_sha256)
+        if sku:
+            lines.append(f"sku: {sku}")
+        if library and (c.is_image or c.kind == "main"):
+            lines.append(f"product_library_sha256: {library.index_sha256}")
+            lines.append(f"product_library_commit: {library.git_commit}")
         lines.extend(compile_card(c, pools))
         lines.append("---")
         lines.append("")
@@ -1837,7 +1876,7 @@ def formal_product_lock(version, header, cards, lock_path=None):
 
     try:
         lock = load_lock(lock_path, workflow="style", rules_version=PRODUCT_LOCK_VERSION,
-                         product_key=header["product"])
+                         product_key=header["product"], sku=header.get("sku"))
     except (LockError, OSError, json.JSONDecodeError) as exc:
         raise TaskError(str(exc)) from exc
     units = lock["units"]
@@ -1866,9 +1905,13 @@ def formal_product_lock(version, header, cards, lock_path=None):
                 raise TaskError("%s 锁定清单 %s=%s 与任务 %s 不同" % (card.slot, name, unit.get(name), value))
         if ((card.kind == "main" or card.f("shot_size") in CLOSE_SHOTS) and unit["route"] == "reference"):
             raise TaskError("%s 的主图或近景须使用产品合成层或实拍" % card.slot)
-        if header["product"] == style_product.PRODUCT_KEY and (ref := style_product.REFERENCE.fullmatch(product_ref_path(card))):
-            if not any(lock["assets"][asset]["id"] == ref[1] for asset in unit["references"]):
-                raise TaskError(f"{card.slot}: the registered card asset {ref[1]} is missing from the formal inputs")
+        if ref := style_product.reference_parts(product_ref_path(card)):
+            sku, asset_id = ref
+            if sku != lock["sku"] or not any(lock["assets"][asset]["id"] == asset_id for asset in unit["references"]):
+                raise TaskError(f"{card.slot}: the registered card asset {sku}/{asset_id} is missing from the formal inputs")
+    for field in ("configuration", "baseline_version"):
+        if field in header and header[field] != lock[field]:
+            raise TaskError(f"{field} differs from the formal product lock")
     return lock
 
 
@@ -1882,18 +1925,34 @@ def run(task_path, emit=None, views_path=None, root=".", state=None, out=sys.std
         text = read_text(task_path)
         version, header, cards = parse_task(text)
         lock = formal_product_lock(version, header, cards, product_lock)
-    except (OSError, TaskError) as e:
+        product = header["product"]
+        sku_from_cards = {card.f("sku") for card in cards if card.f("sku")}
+        if len(sku_from_cards) > 1:
+            raise TaskError("image card SKUs must match")
+        declared = lock["sku"] if lock else header.get("sku", next(iter(sku_from_cards), None))
+        sku = style_product.exact_sku(root, product, declared,
+                                      [product_ref_path(card) for card in cards])
+        if any(card.f("sku") and card.f("sku") != sku for card in cards):
+            raise TaskError("image card SKU must match the task SKU")
+        if lock:
+            product_source = lock["_style_library"], lock["_style_catalog_commit"]
+        else:
+            product_source = style_product.resolve_product_source(
+                sku, configuration=header.get("configuration"), baseline_version=header.get("baseline_version")) if sku else (None, None)
+    except (OSError, ValueError, TaskError) as e:
         p("TASK ERROR: %s" % e)
         return 2
-    product = header["product"]
     scope = header.get("scope", "full")
     p("version=v%d  product=%s  scope=%s  cards=%d" % (version, product, scope, len(cards)))
     if lock:
         p("PRODUCT LOCK  %s  正式任务素材与图位已核对" % product_lock)
 
+    if sku and product_source[0] is None:
+        p(f"PRODUCT SOURCE {sku} design_manuscript — absent from verified catalog {product_source[1]}")
+
     if version == 1:
-        if product == style_product.PRODUCT_KEY:
-            p("TASK ERROR: PW002-S 需要现行 UTA-TASK v2 或已编译的共享产品库执行单")
+        if product_source[0]:
+            p(f"TASK ERROR: {sku} 需要现行 UTA-TASK v2 或已编译的共享产品库执行单")
             return 2
         p("LEGACY v1: 只给警告，不做 2.6 的硬检查。")
         for c in cards:
@@ -1918,7 +1977,7 @@ def run(task_path, emit=None, views_path=None, root=".", state=None, out=sys.std
         return 0
 
     try:
-        views, library = load_product_views(root, product, views_path)
+        views, library = load_product_views(root, product, views_path, source=product_source)
     except (OSError, ValueError, TaskError) as e:
         p("TASK ERROR: %s" % e)
         return 2
@@ -1972,6 +2031,7 @@ def run(task_path, emit=None, views_path=None, root=".", state=None, out=sys.std
     pools["usage"] = load_usage(root, product)
     import product_model
     pools["product_library"] = library
+    pools["sku"] = sku
     pools["product_lock_units"] = lock["units"] if lock else {}
     pools["model_ready"] = not library and product_model.is_ready(root, product)
     pools["model"] = None if library else product_model.load_model(root, product)

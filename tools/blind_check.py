@@ -141,9 +141,13 @@ def validate(root=ROOT):
             ref = r["ref"]
             if not ref:
                 continue
-            if name == style_product.PRODUCT_KEY:
-                if not style_product.REFERENCE.fullmatch(ref):
-                    errors.append(f"{where} {r['id']}: use an active PW002-S product library reference")
+            if ref.startswith("product-library:"):
+                try:
+                    style_product.exact_sku(root, name, references=[ref])
+                except ValueError as exc:
+                    errors.append(f"{where} {r['id']}: {exc}")
+            elif name == style_product.PRODUCT_KEY:
+                errors.append(f"{where} {r['id']}: use an active PW002-S product library reference")
             elif not os.path.isfile(os.path.join(root, ref)):
                 errors.append("%s %s: ref %s does not exist" % (where, r["id"], ref))
     return errors
@@ -168,7 +172,7 @@ def build_schema(checks):
     }
 
 
-def ref_images(root, checks):
+def ref_images(root, checks, *, product="", sku=None):
     import style_product
 
     refs = []
@@ -176,8 +180,13 @@ def ref_images(root, checks):
         if c["ref"] and c["ref"] not in refs:
             refs.append(c["ref"])
     try:
-        return [style_product.resolve_reference(r)["path"] if r.startswith("product-library:") else os.path.join(root, r)
-                for r in refs[:1]]
+        exact = style_product.exact_sku(root, product, sku, refs)
+        library = style_product.load_product_library(exact) if exact and refs else None
+        if library:
+            return [style_product.resolve_reference(ref, library)["path"] for ref in refs[:1]]
+        if any(ref.startswith("product-library:") for ref in refs):
+            raise ValueError(f"{exact}: no approved product library references for the review")
+        return [os.path.join(root, ref) for ref in refs[:1]]
     except (OSError, ValueError) as exc:
         raise CheckError(str(exc)) from exc
 
@@ -320,11 +329,11 @@ def report(entry, out):
         out.write("  FIX: %s\n" % entry["fix"])
 
 
-def check_image(root, product, image, state, reviewer=None, timeout=300, model=None, slot=""):
+def check_image(root, product, image, state, reviewer=None, timeout=300, model=None, slot="", sku=None):
     checks = for_state(load_checks(root, product), state)
     if not checks:
         raise CheckError("no questions for %s in state %s (products/%s/checks.csv)" % (product, state, product))
-    images = [image] + ref_images(root, checks)
+    images = [image] + ref_images(root, checks, product=product, sku=sku)
     answers = ask(images, build_prompt(checks), build_schema(checks), reviewer, timeout, model)
     entry = finish(score(checks, answers), answers)
     entry.update(image=os.path.relpath(os.path.abspath(image), root).replace(os.sep, "/"), slot=slot, state=state,
@@ -348,9 +357,14 @@ def task_images(root, task, only):
     sys.path.insert(0, HERE)
     import check_set
     import review_form
+    import style_product
     with open(task, encoding="utf-8-sig") as fh:
         _v, header, cards = check_set.parse_task(fh.read())
     product = header["product"]
+    try:
+        sku = style_product.exact_sku(root, product, header.get("sku"), [check_set.product_ref_path(card) for card in cards])
+    except (ValueError, OSError) as exc:
+        raise CheckError(str(exc)) from exc
     folder = os.path.join(root, "outputs", product)
     jobs = []
     for card in cards:
@@ -361,17 +375,21 @@ def task_images(root, task, only):
             state = DEFAULT_STATE
         for _label, path in review_form.card_images(card, folder):
             jobs.append((card.slot, path, state))
-    return product, jobs
+    return product, jobs, sku
 
 
 def cmd_run(args, root, out):
     only = set(s.strip() for s in (args.only or "").split(",") if s.strip())
     if args.task:
-        product, jobs = task_images(root, args.task, only)
+        product, jobs, sku = task_images(root, args.task, only)
+        if args.sku and sku and args.sku != sku:
+            raise CheckError("review SKU differs from the task SKU")
+        sku = sku or args.sku
     else:
         if not args.product or not args.image:
             raise CheckError("run needs --task, or --product with one or more --image")
         product = args.product
+        sku = args.sku
         jobs = [("", img, args.state or DEFAULT_STATE) for img in args.image]
     if not jobs:
         out.write("BLIND nothing to check (no finished images found)\n")
@@ -379,7 +397,7 @@ def cmd_run(args, root, out):
     entries, failed, errors, unseen = [], [], [], []
     for slot, img, state in jobs:
         try:
-            entry = check_image(root, product, img, state, args.reviewer, args.timeout, args.model, slot)
+            entry = check_image(root, product, img, state, args.reviewer, args.timeout, args.model, slot, sku)
         except CheckError as exc:
             errors.append("%s %s: %s" % (slot or "-", os.path.basename(img), exc))
             out.write("BLIND ERROR %s %s: %s\n" % (slot or "-", os.path.basename(img), exc))
@@ -400,7 +418,8 @@ def cmd_run(args, root, out):
 
 def cmd_prompt(args, root, out):
     checks = for_state(load_checks(root, args.product), args.state or DEFAULT_STATE)
-    out.write("ATTACH: %s\n\n" % " ".join([args.image] + [os.path.relpath(r, root) for r in ref_images(root, checks)]))
+    refs = ref_images(root, checks, product=args.product, sku=args.sku)
+    out.write("ATTACH: %s\n\n" % " ".join([args.image] + [os.path.relpath(r, root) for r in refs]))
     out.write(build_prompt(checks))
     out.write("\nSCHEMA:\n%s\n" % json.dumps(build_schema(checks), ensure_ascii=False, indent=1))
     return 0
@@ -434,6 +453,7 @@ def main(argv=None, root=ROOT, out=sys.stdout):
     p.add_argument("--task")
     p.add_argument("--only", help="slots, comma separated")
     p.add_argument("--product")
+    p.add_argument("--sku")
     p.add_argument("--image", action="append")
     p.add_argument("--state")
     p.add_argument("--reviewer", help="shell command with {prompt} {schema} {out} {images} {workdir}; default codex exec")
@@ -441,6 +461,7 @@ def main(argv=None, root=ROOT, out=sys.stdout):
     p.add_argument("--timeout", type=int, default=300)
     p = sub.add_parser("prompt")
     p.add_argument("--product", required=True)
+    p.add_argument("--sku")
     p.add_argument("--image", required=True)
     p.add_argument("--state")
     p = sub.add_parser("score")

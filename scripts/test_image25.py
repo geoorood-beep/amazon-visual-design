@@ -90,7 +90,10 @@ class ClientTests(unittest.TestCase):
             response = {'data': [{'b64_json': base64.b64encode(png).decode()}]}
             args = ['image25', 'edit', '--product-lock', str(lock_path), '--unit', 'S1',
                     '--prompt-file', str(prompt), '--output-dir', str(root / 'out'), '--image']
-            with patch.object(m, 'credential', return_value='secret-test'), contextlib.redirect_stdout(io.StringIO()):
+            tools = str(Path(m.__file__).resolve().parents[1] / 'tools')
+            with patch.object(sys, 'path', [tools, *sys.path]), \
+                 patch('style_product.resolve_product_source', return_value=(None, 'verified-absence')), \
+                 patch.object(m, 'credential', return_value='secret-test'), contextlib.redirect_stdout(io.StringIO()):
                 with patch.object(sys, 'argv', args + [str(replacement)]), patch.object(m, 'request') as call:
                     with self.assertRaisesRegex(ValueError, 'differs from the approved file'):
                         m.main()
