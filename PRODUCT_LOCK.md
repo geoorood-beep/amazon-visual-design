@@ -1,10 +1,10 @@
 # 两套流程共用的产品保真规范
 
-UTA Style 3.62 和 UTA Video 1.24 共用产品基准和文件校验。图片的画幅、光影、版式和尺寸照 UTA Style。视频的创意、分镜确认、运动、声音和跨镜审核照 UTA Video。日常预览仍可参考生成。正式成品经过本页对应入口。
+UTA Style 3.63 和 UTA Video 1.25 共用产品基准和文件校验。图片的画幅、光影、版式和尺寸照 UTA Style。视频的创意、分镜确认、运动、声音和跨镜审核照 UTA Video。日常预览仍可参考生成。正式成品经过本页对应入口。
 
 ## 一款一份批准基准
 
-从经营中心同一 SKU、配置和版本的设计文稿取原件。已批准的同款资料直接复用。产品层以同机位实拍或经审核的渲染制作，保留托盘、泵头、水位窗、按键及实际丝印。照片确认外观，运行实拍确认水流、触发和灯态。风格母图只用于光影和镜头质感。公开仓库保存工具和格式。产品原件及运行清单留在批准的工作区。
+正式工作统一使用获准私有仓库的产品锁版，同一 SKU、配置和批准版本有效时不重复对稿；缺项、冲突或改版才按 0.1 回设计文稿补核。产品锁版的登记和状态以团队获准的 UTA Video 主干共同规范为准。本公开仓库不存私有产品素材或链接；本页只规定 UTA Style 的调用和签收方式。产品层以同机位实拍或经审核的渲染制作，保留托盘、泵头、水位窗、按键及实际丝印。照片确认外观，运行实拍确认水流、触发和灯态。风格母图只用于光影和镜头质感。公开仓库保存工具和格式。产品原件及运行清单留在批准的工作区。
 
 本地 `lock.json` 顶层使用 `schema: "uta-product-lock/v1"`，填写 `workflow`（`style` 或 `video`）、`rules_version`、`sku`、`configuration`、`baseline_version`、`baseline_approved_by` 和 `producer`。两套流程的 `sku` 都使用同一个实际 SKU。Style 另写对应仓库卡片的 `product_key`，它须与任务单的商品键一致。生成、签收和交付用同一版本。资产或配置换版后，重审受影响的图位或镜头。
 
@@ -33,7 +33,7 @@ UTA Style 3.62 和 UTA Video 1.24 共用产品基准和文件校验。图片的�
 
 ### UTA Style 正式入口
 
-任务头写 `product_lock: formal` 和 `rules_version: 3.62`。检查和验收都用同一份原始任务和清单。
+任务头写 `product_lock: formal` 和 `rules_version: 3.63`。检查和验收都用同一份原始任务和清单。
 
 ```bash
 python3 tools/check_set.py --task outputs/task.md --product-lock lock.json --emit outputs/task_v1.md

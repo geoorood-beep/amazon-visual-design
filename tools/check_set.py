@@ -30,7 +30,7 @@ import sys
 
 from usage_model import load_usage, requirement
 
-VERSION = "3.62"
+VERSION = "3.63"
 PRODUCT_LOCK_VERSION = VERSION
 
 V2_IMAGE_FIELDS = ["shot_size", "product_view", "focus", "interaction",

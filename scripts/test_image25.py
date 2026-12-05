@@ -78,7 +78,7 @@ class ClientTests(unittest.TestCase):
             product = {'sku': 'SAMPLE-01', 'configuration': 'retail', 'baseline_version': 'b1'}
             view = {'view': 'front', 'camera': 'eye_level', 'state': 'assembled'}
             lock = {
-                'schema': 'uta-product-lock/v1', 'workflow': 'style', 'rules_version': '3.62',
+                'schema': 'uta-product-lock/v1', 'workflow': 'style', 'rules_version': '3.63',
                 **product, 'product_key': 'sample', 'baseline_approved_by': 'approver', 'producer': 'maker',
                 'assets': {'geometry': {**product, **view, 'role': 'geometry', 'id': 'g', 'version': 'v1',
                                         'path': str(reference), 'sha256': m.digest(png)}},

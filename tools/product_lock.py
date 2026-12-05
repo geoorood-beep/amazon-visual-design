@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 SCHEMA = "uta-product-lock/v1"
-RULES_VERSION = {"style": "3.62", "video": "1.24"}
+RULES_VERSION = {"style": "3.63", "video": "1.25"}
 PRODUCT_ROLES = {"geometry", "detail", "state", "product_layer", "capture"}
 ALL_ROLES = PRODUCT_ROLES | {"style", "scene"}
 ROUTES = {"reference", "product_composite", "real_capture", "no_product", "derived"}

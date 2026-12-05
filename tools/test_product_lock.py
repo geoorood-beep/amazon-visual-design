@@ -19,7 +19,7 @@ class ProductLockTest(unittest.TestCase):
         camera = self.make_file("geometry.png", "geometry")
         label = self.make_file("detail.png", "label reference")
         self.plan = {
-            "schema": SCHEMA, "workflow": "style", "rules_version": "3.62",
+            "schema": SCHEMA, "workflow": "style", "rules_version": "3.63",
             "sku": "sample", "product_key": "sample", "configuration": "retail", "baseline_version": "b1",
             "baseline_approved_by": "approver", "producer": "maker",
             "assets": {
