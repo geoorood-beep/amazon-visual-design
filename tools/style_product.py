@@ -6,7 +6,6 @@ from product_library import SKU_PATTERN, load_product_library, resolve_product_s
 
 PRODUCT_KEY = "pw002_s"
 SKU = "PW002-S"
-RETIRED_V07_SHA256 = "e93843a2e04f9e662ea46b3b074ff1e6c6ce02875fd043f4fa432f9591cf21eb"
 REFERENCE = re.compile(r"product-library:([A-Za-z0-9][A-Za-z0-9_-]*)/([A-Za-z0-9_-]+)")
 SKU_FIELD = re.compile(r"^SKU\s*[:：][ \t]*(\S+)[ \t]*$", re.I | re.M)
 
@@ -60,14 +59,7 @@ def resolve_reference(reference, library=None):
     library = library or load_product_library(sku)
     if library is None or library.sku != sku:
         raise ValueError(f"{sku}: reference does not belong to the selected approved product library")
-    asset = library.resolve(asset_id)
-    check_retired_reference(sku, asset)
-    return asset
-
-
-def check_retired_reference(sku, asset):
-    if sku == SKU and asset["sha256"] == RETIRED_V07_SHA256:
-        raise ValueError("PW002-S: V07 已停用，水位窗缺少 MAX/MIN 与两道刻线")
+    return library.resolve(asset_id)
 
 
 def verify_lock(data):
@@ -81,7 +73,6 @@ def verify_lock(data):
         return library, catalog_commit
     library.verify_lock(data)
     for asset in data["assets"].values():
-        check_retired_reference(sku, asset)
         if asset["role"] == "geometry":
             registered = library.assets[asset["id"]]
             if tuple(asset[field] for field in ("view", "camera", "state")) != camera_fields(registered):

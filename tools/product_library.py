@@ -8,12 +8,13 @@ import subprocess
 import sys
 from pathlib import Path, PurePosixPath
 
-from product_lock import LockError, check_file
+from product_lock import LockError, SHA256, check_file
 
 LIBRARY_ENV = "UTA_PRODUCT_LIBRARY"
 SKU_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 COMMIT_PATTERN = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 MAIN_REF = "refs/heads/main"
+FETCHED_MAIN_REF = "refs/remotes/origin/main"
 GITHUB_ORIGIN = re.compile(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/|git://github\.com/)geoorood-beep/product(?:\.git)?/?", re.IGNORECASE)
 
 
@@ -59,13 +60,31 @@ def _asset_role(asset):
     return asset["role"]
 
 
+def _committed_index(root, sku, commit):
+    return _git(root, "show", f"{commit}:{sku}/asset-index.json",
+                error=f"{sku}: product directory exists without a committed asset-index.json")
+
+
+def _retired_asset_hashes(index, sku):
+    if not isinstance(index, dict) or index.get("schema") != "uta-product-assets/v1" or index.get("sku") != sku:
+        raise LockError(f"{sku}: invalid product index for asset retirement lookup")
+    retired = index.get("retired", [])
+    if not isinstance(retired, list):
+        raise LockError(f"{sku}: invalid retired product asset list")
+    hashes = set()
+    for row in retired:
+        digest = row.get("sha256") if isinstance(row, dict) else None
+        if not isinstance(digest, str) or not SHA256.fullmatch(digest):
+            raise LockError(f"{sku}: retired product asset requires a valid SHA-256")
+        hashes.add(digest)
+    return hashes
+
+
 class ProductLibrary:
-    def __init__(self, root, sku, commit):
+    def __init__(self, root, sku, commit, fetched_main=None):
         index_path = root / sku / "asset-index.json"
         self.git_commit = commit
-        entry = f"{sku}/asset-index.json"
-        raw = _git(root, "show", f"{commit}:{entry}",
-                   error=f"{sku}: product directory exists without a committed asset-index.json")
+        raw = _committed_index(root, sku, commit)
         if not index_path.is_file() or index_path.read_bytes() != raw:
             raise LockError(f"{sku}: product asset index changed outside the checked-out revision")
         index = json.loads(raw)
@@ -82,6 +101,10 @@ class ProductLibrary:
         self._directory = index_path.parent
         self.assets = {}
         self._excluded = {}
+        self._retired_hashes = _retired_asset_hashes(index, sku)
+        if fetched_main and fetched_main != commit and _sku_in_tree(root, fetched_main, sku):
+            latest_index = json.loads(_committed_index(root, sku, fetched_main))
+            self._retired_hashes.update(_retired_asset_hashes(latest_index, sku))
         self.routing = index.get("routing", {})
         if not isinstance(self.routing, dict) or not isinstance(index.get("assets"), list):
             raise LockError(f"{sku}: invalid product asset inventory")
@@ -119,6 +142,8 @@ class ProductLibrary:
         row = self.assets.get(asset_id)
         if row is None:
             raise LockError(f"{self.sku}/{asset_id}: unknown or provenance-only product asset")
+        if row.get("sha256") in self._retired_hashes:
+            raise LockError(f"{self.sku}/{asset_id}: retired product asset cannot be used")
         check_file({"_directory": self._directory}, row)
         return dict(row)
 
@@ -130,6 +155,8 @@ class ProductLibrary:
         catalog_hashes = {row.get("sha256") for row in self.assets.values()}
         for asset in data["assets"].values():
             role, key = asset["role"], asset["id"]
+            if asset["sha256"] in self._retired_hashes:
+                raise LockError(f"{self.sku}/{key}: retired product asset cannot be submitted")
             if key in self._excluded or asset["sha256"] in excluded_hashes:
                 raise LockError(f"{self.sku}/{key}: provenance assets cannot be submitted")
             if role in {"style", "scene"}:
@@ -172,6 +199,7 @@ def resolve_product_source(sku, root=None, *, configuration=None, baseline_versi
     if git_root != root or not GITHUB_ORIGIN.fullmatch(origin):
         raise LockError("Product library root must be the geoorood-beep/product checkout")
 
+    fetched_main = None
     if pin is None:
         commit = _remote_main(root)
         if _git(root, "rev-parse", "HEAD").decode("ascii").strip() != commit:
@@ -180,7 +208,9 @@ def resolve_product_source(sku, root=None, *, configuration=None, baseline_versi
         commit = pin.get("git_commit") if isinstance(pin, dict) else None
         if not isinstance(commit, str) or not COMMIT_PATTERN.fullmatch(commit):
             raise LockError(f"{sku}: invalid pinned product catalog revision")
-        _git(root, "merge-base", "--is-ancestor", commit, "refs/remotes/origin/main",
+        fetched_main = _git(root, "rev-parse", "--verify", f"{FETCHED_MAIN_REF}^{{commit}}",
+                            error=f"{sku}: fetched GitHub main history is unavailable").decode("ascii").strip()
+        _git(root, "merge-base", "--is-ancestor", commit, fetched_main,
              error=f"{sku}: pinned product catalog revision is not in the fetched GitHub main history")
 
     if not _sku_in_tree(root, commit, sku):
@@ -188,7 +218,7 @@ def resolve_product_source(sku, root=None, *, configuration=None, baseline_versi
             raise LockError(f"{sku}: SKU is missing from the pinned product revision")
         return None, commit
 
-    library = ProductLibrary(root, sku, commit)
+    library = ProductLibrary(root, sku, commit, fetched_main)
     if pin is not None and pin != library.pin:
         raise LockError(f"{sku}: formal lock differs from approved product library version or revision")
     if configuration is not None and configuration != library.configuration:

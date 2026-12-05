@@ -36,6 +36,8 @@ class StyleProductTest(unittest.TestCase):
         self.assets["V06"].update(view="top", camera="top_down_180")
         self.assets["V08"]["camera"] = "low_wide"
         self.assets["retired"] = self.fixture_asset("retired", "provenance")
+        retired_window = self.fixture_asset("old-window", "geometry", state="assembled", view="front", camera="eye_level")
+        self.assets["old-window"] = retired_window
         self.assets["VD4-motion"] = self.fixture_asset("VD4-motion", "capture", state="motion", file_origin="video_frame")
         self.index = self.sku / "asset-index.json"
         geometry = [a["id"] for a in self.assets.values() if a["role"] == "geometry"]
@@ -43,6 +45,7 @@ class StyleProductTest(unittest.TestCase):
         self.index.write_text(json.dumps({"schema": "uta-product-assets/v1", "sku": "PW002-S",
                                           "status": "approved", "configuration": "10 L test",
                                           "package_version": "example-v1", "assets": list(self.assets.values()),
+                                          "retired": [{"id": "superseded-window", "sha256": retired_window["sha256"]}],
                                           "routing": {"geometry": geometry, "pump_assembly": detail,
                                                       "function_evidence": ["VD4-motion"], "provenance_only": ["retired"]}}))
         for sku, status in (("FOUNTAIN-TEST", "approved"), ("FOUNTAIN-DRAFT", "draft")):
@@ -156,6 +159,8 @@ class StyleProductTest(unittest.TestCase):
     def test_library_is_required_and_provenance_is_unselectable(self):
         with self.assertRaisesRegex(LockError, "provenance-only"):
             style_product.resolve_reference("product-library:PW002-S/retired")
+        with self.assertRaisesRegex(LockError, "retired product asset cannot be used"):
+            style_product.resolve_reference("product-library:PW002-S/old-window")
         with patch.dict(os.environ, {"UTA_PRODUCT_LIBRARY": ""}), patch("product_library.Path.home", return_value=self.root):
             output = io.StringIO()
             self.assertEqual(check_set.run(self.task(), root=ROOT, out=output), 2)
