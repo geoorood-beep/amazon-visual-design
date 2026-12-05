@@ -17,7 +17,7 @@
 
 白场功能演示选 [ST09](references/styles/ST09_white_studio.md)，按图位查布光、机位和原始案例。
 
-PW002-S 开工先开[产品卡](products/pw002_s/PRODUCT.md)和[共用产品库接入](PRODUCT_LOCK.md#共用产品库接入)。两套流程按同一批准清单取产品原件。
+产品出镜的任务先按准确 SKU 和配置运行[共用产品库查询](PRODUCT_LOCK.md#共用产品库接入)，记录来源与版本。库内已有 SKU 时固定批准素材，确认未入库才走设计文稿。
 
 ## 3.63 调用规则与交付
 

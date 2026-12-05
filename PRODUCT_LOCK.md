@@ -4,7 +4,7 @@ UTA Style 3.63 和 UTA Video 1.25 共用产品基准和文件校验。图片的�
 
 ## 一款一份批准基准
 
-正式工作统一使用获准私有仓库的产品锁版，同一 SKU、配置和批准版本有效时不重复对稿；缺项、冲突或改版才按 0.1 回设计文稿补核。产品锁版的登记和状态以团队获准的 UTA Video 主干共同规范为准。本公开仓库不存私有产品素材或链接；本页只规定 UTA Style 的调用和签收方式。产品层以同机位实拍或经审核的渲染制作，保留托盘、泵头、水位窗、按键及实际丝印。照片确认外观，运行实拍确认水流、触发和灯态。风格母图只用于光影和镜头质感。公开仓库保存工具和格式。产品原件及运行清单留在批准的工作区。
+新任务先查询准确 SKU 和配置。GitHub 有该型号时固定批准产品库的版本和原件。只有查询确认型号未入库时，才以经营中心设计文稿建立本轮依据。库内缺文件、状态、机位、配置冲突或权限不足时暂停受影响图位，修复或补核后先更新批准库。产品层以同机位实拍或经审核的渲染制作，保留实际部件与丝印。照片用于核外观，运行实拍用于核水流、触发和灯态。原件和运行清单保存在获准工作区。
 
 本地 `lock.json` 顶层使用 `schema: "uta-product-lock/v1"`，填写 `workflow`（`style` 或 `video`）、`rules_version`、`sku`、`configuration`、`baseline_version`、`baseline_approved_by` 和 `producer`。两套流程的 `sku` 都使用同一个实际 SKU。Style 另写对应仓库卡片的 `product_key`，它须与任务单的商品键一致。生成、签收和交付用同一版本。资产或配置换版后，重审受影响的图位或镜头。
 
@@ -18,9 +18,9 @@ UTA Style 3.63 和 UTA Video 1.25 共用产品基准和文件校验。图片的�
 
 ## 共用产品库接入
 
-在能够读批准原件的执行环境中，将 `UTA_PRODUCT_LIBRARY` 指向私有 `geoorood-beep/product` 的 Git 检出根目录。运行 `python3 tools/product_library.py --sku PW002-S --asset V02` 核对 `PW002-S/asset-index.json`、所在提交及该图的真实路径和 SHA-256。
+将 `UTA_PRODUCT_LIBRARY` 指向获准的私有产品库 Git 检出根目录。未配置时使用本机 `~/Documents/UTA-Product` 检出。新任务运行 `python3 tools/product_library.py --lookup --sku PW002-S`。需要核对准确配置或版本时加 `--configuration` 或 `--baseline-version`。输出 `github_product` 时记录包版本和指纹，按 `--asset` 读取对应原件。输出 `design_manuscript` 表示当前远端主分支无该 SKU。查询报错时先解决错误。已锁任务沿原提交与指纹检查。
 
-Style 原始任务单用 v2，`refs.product` 写 `product-library:PW002-S/<资产 ID>`，例如 `product-library:PW002-S/V02`。编译后的执行单锁定清单指纹，执行时再核对实际图片。正式 `lock.json` 把查询输出的 `library` 对象（`git_commit` 和 `index_sha256`）和 `baseline_version` 一起写入。原件按清单填写 `id`、版本、实际文件路径及 SHA-256。本轮制作的产品层或补拍实物以 `source_assets` 列出对应共用原件 ID，仍需独立核对衍生素材与原件。
+Style 原始任务单用 v2。写准确 `sku:`，如已指定配置和批准版本可同时填 `configuration:` 和 `baseline_version:`。库内图位的 `refs.product` 写 `product-library:<SKU>/<资产 ID>`，例如 `product-library:PW002-S/V02`。编译与执行绑定清单指纹。正式 `lock.json` 使用查询输出的 `library`、`configuration`、`baseline_version`，登记实际原件的 ID、版本、路径和 SHA-256。合格产品层或补拍原件沿用 `source_assets` 关联批准原件。
 
 V03/V04 的任务机位写 `slight_down`。V06 写 `front`、`top_down` 并按原件读面板朝向。V08 和 V09 的产品朝向写 `side_three_quarter`，V08 的机位写 `low_angle`。侧 45° 平视的 V07 已停用，须等到同机位确认原件才可调用。外形用 `assembled` 且图位展示了另一运行状态时，在图位填写 `structure_state: "assembled"` 并在有序参考中加入对应 `state` 的实拍依据。缺资料或状态证据时退回该图位。
 
