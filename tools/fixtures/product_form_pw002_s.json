@@ -40,8 +40,8 @@
     1
    ],
    "imgs": [
-    "products/pw002_s/ref/baseline_detail_6.png",
-    "products/pw002_s/ref/user_20261118_09_accessory_side.jpg"
+    "product-library:PW002-S/V01",
+    "product-library:PW002-S/P2-right"
    ]
   },
   {
@@ -56,8 +56,7 @@
    "rec": -1,
    "write": [],
    "imgs": [
-    "products/pw002_s/ref/user_20261118_05_connection.jpg",
-    "products/pw002_s/ref/user_20261118_08_accessory_back.jpg"
+    "product-library:PW002-S/P2-rear"
    ]
   },
   {
@@ -72,7 +71,7 @@
    "rec": 2,
    "write": [],
    "imgs": [
-    "products/pw002_s/ref/baseline_top_down.png"
+    "product-library:PW002-S/V06"
    ]
   }
  ],
@@ -88,7 +87,7 @@
    "visible": "一直看得见",
    "basis": "5 张主机实拍",
    "imgs": [
-    "products/pw002_s/ref/baseline_front.png"
+    "product-library:PW002-S/V01"
    ],
    "type": "组成部件"
   },
@@ -103,8 +102,8 @@
    "visible": "装好时只露出最上面的黑色控制头，其余都在桶里",
    "basis": "造型参考 08、09：黑色控制头、黑色圆柱、灰色立管、白色水泵连成一个整体；05 是它们的连接处",
    "imgs": [
-    "products/pw002_s/ref/user_20261118_08_accessory_back.jpg",
-    "products/pw002_s/ref/user_20261118_09_accessory_side.jpg"
+    "product-library:PW002-S/P2-rear",
+    "product-library:PW002-S/P2-right"
    ],
    "type": "可拆件"
   },
@@ -119,8 +118,7 @@
    "visible": "看得见：顶面 M 键和电源键，正面横向开口（Q1），背面 USB-C 口",
    "basis": "主机实拍和造型参考 05、07、08",
    "imgs": [
-    "products/pw002_s/ref/user_20261118_07_button_panel.jpg",
-    "products/pw002_s/ref/user_20261118_05_connection.jpg"
+    "product-library:PW002-S/V06"
    ],
    "type": "组成部件"
   },
@@ -135,7 +133,7 @@
    "visible": "装好时看不见。拆洗时和控制头一起不碰水：F10 说的「上半部分」，AI 推定就是控制头加这一段",
    "basis": "造型参考 08、09。里面装的是什么不知道，不画内部",
    "imgs": [
-    "products/pw002_s/ref/user_20261118_09_accessory_side.jpg"
+    "product-library:PW002-S/P2-right"
    ],
    "type": "组成部件"
   },
@@ -150,7 +148,7 @@
    "visible": "装好时在水下，看不见",
    "basis": "造型参考 05、08、09",
    "imgs": [
-    "products/pw002_s/ref/user_20261118_05_connection.jpg"
+    "product-library:PW002-S/P2-right"
    ],
    "type": "组成部件"
   },
@@ -165,7 +163,7 @@
    "visible": "装好时在水下，看不见",
    "basis": "造型参考 06、08",
    "imgs": [
-    "products/pw002_s/ref/user_20261118_06_pump_exploded.jpg"
+    "product-library:PW002-S/P2-right"
    ],
    "type": "组成部件"
   },
@@ -179,9 +177,7 @@
    "detach": "造型参考 06 是拆开摆的；用户能不能自己拆，没确认",
    "visible": "装好时在水下，看不见",
    "basis": "造型参考 06、09",
-   "imgs": [
-    "products/pw002_s/ref/user_20261118_06_pump_exploded.jpg"
-   ],
+   "imgs": [],
    "type": "可拆件"
   },
   {
@@ -195,7 +191,7 @@
    "visible": "装好时看不见；拆洗时跟着组件出现",
    "basis": "造型参考 05 右上、06",
    "imgs": [
-    "products/pw002_s/ref/user_20261118_05_connection.jpg"
+    "product-library:PW002-S/P2-front"
    ],
    "type": "组成部件"
   },
@@ -379,33 +375,32 @@
   {
    "slot": "front",
    "label": "正面平视",
-   "img": "products/pw002_s/photos/01_front.png",
-   "src": "实拍"
+   "img": "product-library:PW002-S/V01",
+   "src": "共用产品造型参考"
   },
   {
    "slot": "side_left",
-   "label": "左侧平视",
-   "img": "products/pw002_s/photos/02_side_head_left.png",
-   "src": "实拍"
+   "label": "左侧略俯",
+   "img": "product-library:PW002-S/V03",
+   "src": "共用产品造型参考"
   },
   {
    "slot": "side_right",
-   "label": "右侧平视",
-   "img": "products/pw002_s/photos/03_side_head_right.png",
-   "src": "实拍"
+   "label": "右侧略俯",
+   "img": "product-library:PW002-S/V04",
+   "src": "共用产品造型参考"
   },
   {
    "slot": "top_down",
    "label": "正俯拍",
-   "img": "products/pw002_s/photos/04_top.png",
-   "src": "实拍"
+   "img": "product-library:PW002-S/V06",
+   "src": "共用产品造型参考"
   },
   {
    "slot": "three_quarter_left",
    "label": "左前 45°",
-   "img": "products/pw002_s/ref/baseline_three_quarter.png",
-   "src": "AI 生成（推定）",
-   "tip": "现在这张是生成的，没有实拍。斜角最容易画变形，最值得补拍"
+   "img": "",
+   "tip": "需要这一具体角度时补拍"
   },
   {
    "slot": "three_quarter_right",
@@ -416,14 +411,14 @@
   {
    "slot": "low_angle",
    "label": "低机位（宠物视角）",
-   "img": "",
-   "tip": "镜头放在桌面高度往上拍"
+   "img": "product-library:PW002-S/V08",
+   "src": "共用产品造型参考"
   },
   {
    "slot": "rear",
-   "label": "背面平视（单张）",
-   "img": "",
-   "tip": "现在只有五视图拼图里的小格"
+   "label": "背面平视",
+   "img": "product-library:PW002-S/V05",
+   "src": "共用产品造型参考"
   },
   {
    "slot": "spec_ruler_top",

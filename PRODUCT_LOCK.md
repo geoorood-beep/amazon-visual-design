@@ -16,6 +16,14 @@ UTA Style 3.63 和 UTA Video 1.25 共用产品基准和文件校验。图片的�
 
 文件引用统一写 `{"path":"相对清单所在目录的路径","sha256":"该文件的 SHA-256"}`，也可使用绝对路径。必须能打开原件。可用 `shasum -a 256 文件` 取得指纹。软件核对实际字节和记录的对应关系，独立审核员核对画面、素材来源与实际观察。
 
+## 共用产品库接入
+
+在能够读批准原件的执行环境中，将 `UTA_PRODUCT_LIBRARY` 指向私有 `geoorood-beep/product` 的 Git 检出根目录。运行 `python3 tools/product_library.py --sku PW002-S --asset V02` 核对 `PW002-S/asset-index.json`、所在提交及该图的真实路径和 SHA-256。
+
+Style 原始任务单用 v2，`refs.product` 写 `product-library:PW002-S/<资产 ID>`，例如 `product-library:PW002-S/V02`。编译后的执行单锁定清单指纹，执行时再核对实际图片。正式 `lock.json` 把查询输出的 `library` 对象（`git_commit` 和 `index_sha256`）和 `baseline_version` 一起写入。原件按清单填写 `id`、版本、实际文件路径及 SHA-256。本轮制作的产品层或补拍实物以 `source_assets` 列出对应共用原件 ID，仍需独立核对衍生素材与原件。
+
+V03/V04 的任务机位写 `slight_down`。V06 写 `front`、`top_down` 并按原件读面板朝向。V07–V09 的产品朝向写 `side_three_quarter`，V08 的机位写 `low_angle`。外形用 `assembled` 且图位展示了另一运行状态时，在图位填写 `structure_state: "assembled"` 并在有序参考中加入对应 `state` 的实拍依据。缺资料或状态证据时退回该图位。
+
 ## 生成方式
 
 - `reference` 适合有产品的氛围画面，仍核对同机位外形。要求明确看见某项关键细节的图位使用产品层或实拍。

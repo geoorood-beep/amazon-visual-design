@@ -69,7 +69,8 @@ def check_file(data, ref):
 
 
 def _matched_asset(unit, asset):
-    return all(unit[k] == asset.get(k) for k in ("view", "camera", "state"))
+    state = unit.get("structure_state", unit["state"]) if asset["role"] == "geometry" else unit["state"]
+    return unit["view"] == asset.get("view") and unit["camera"] == asset.get("camera") and state == asset.get("state")
 
 
 def _validate_assets(data):
@@ -112,6 +113,8 @@ def _validate_unit(data, name, unit):
         return
     for field in ("view", "camera", "state"):
         _text(unit.get(field), f"{name}.{field}")
+    if "structure_state" in unit:
+        _text(unit["structure_state"], f"{name}.structure_state")
     if not checks:
         raise LockError(f"{name}: no product checks")
     if not any(a["role"] == "geometry" and _matched_asset(unit, a) for a in assets):
@@ -119,6 +122,8 @@ def _validate_unit(data, name, unit):
     for asset in assets:
         if asset["role"] == "state" and asset["state"] != unit["state"]:
             raise LockError(f"{name}: state evidence for a different state attached")
+    if unit.get("structure_state", unit["state"]) != unit["state"] and not any(a["role"] == "state" for a in assets):
+        raise LockError(f"{name}: differing appearance needs evidence for the recorded product state")
     if route in {"product_composite", "real_capture"}:
         role = "product_layer" if route == "product_composite" else "capture"
         source = inventory.get(_text(unit.get("source"), f"{name}.source"), {})
@@ -181,6 +186,13 @@ def load_lock(path, *, workflow, rules_version=None, sku=None, product_key=None)
     _validate_assets(data)
     for key, unit in units.items():
         _validate_unit(data, key, unit)
+    if workflow == "style":
+        from style_product import verify_lock
+
+        try:
+            verify_lock(data)
+        except ValueError as exc:
+            raise LockError(str(exc)) from exc
     return data
 
 

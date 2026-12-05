@@ -33,8 +33,8 @@ class RouteTest(unittest.TestCase):
         self.assertEqual(set(pm.STEPS), set(pm.ROUTES))
 
     def test_card_to_camera_table_covers_every_value(self):
-        self.assertEqual(set(pm.VIEW_AZIMUTH), set(check_set.VIEW_TEXT))
-        self.assertEqual(set(pm.CAMERA_ELEVATION), set(check_set.CAMERA_TEXT))
+        self.assertEqual(set(pm.VIEW_AZIMUTH), set(check_set.VIEW_TEXT) - check_set.LIBRARY_ONLY_VIEWS)
+        self.assertEqual(set(pm.CAMERA_ELEVATION), set(check_set.CAMERA_TEXT) - check_set.LIBRARY_ONLY_CAMERAS)
         self.assertEqual(set(pm.SHOT_FILL), set(check_set.SHOT_TEXT))
         self.assertEqual(set(pm.LENS_MM), set(check_set.LENSES))
         self.assertIn("1:1", pm.CANVAS_PX)

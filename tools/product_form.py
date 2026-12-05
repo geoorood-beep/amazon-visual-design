@@ -255,9 +255,11 @@ def pick_photo(files, token_sets, used):
 
 
 def build_photos(root, product, cats):
+    import style_product
+
     form = form_of(cats)
     rows = read_ref_views(root, product) if product else []
-    files = photo_files(root, product) if product else []
+    files = photo_files(root, product) if product and product != style_product.PRODUCT_KEY else []
     used, slots = set(), []
     for slot, label, rule, token_sets in STANDARD_SLOTS[form]:
         entry = {"slot": slot, "label": label, "img": "", "tip": ""}
@@ -270,6 +272,10 @@ def build_photos(root, product, cats):
             entry.update(img=ref["path"], src="已登记参考" + ("" if ref["checked"] else "（没核对）"))
             if "baseline_" in os.path.basename(ref["path"]):
                 entry["src"] = "造型基准图"
+            elif ref["path"].startswith("product-library:"):
+                entry["src"] = "共用产品造型参考"
+                if "slight_down" in ref["cameras"]:
+                    entry["label"] = label.replace("平视", "略俯")
         if not entry["img"]:
             entry["tip"] = "没有这个角度的照片：补拍一张，斜角和低机位最容易画变形"
         slots.append(entry)
@@ -535,6 +541,13 @@ def embed(root, sheet):
             return p
         if p not in cache:
             full = os.path.join(root, p)
+            if p.startswith("product-library:"):
+                import style_product
+
+                try:
+                    full = style_product.resolve_reference(p)["path"]
+                except (OSError, ValueError):
+                    full = ""
             if os.path.isfile(full):
                 cache[p] = preview_uri(full)
             else:

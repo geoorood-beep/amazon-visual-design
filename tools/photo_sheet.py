@@ -138,6 +138,13 @@ def image_bytes(root, src):
     if src.startswith("data:"):
         return base64.b64decode(src.split(",", 1)[1])
     path = os.path.join(root, src)
+    if src.startswith("product-library:"):
+        import style_product
+
+        try:
+            path = style_product.resolve_reference(src)["path"]
+        except (OSError, ValueError):
+            return None
     if not os.path.isfile(path):
         return None
     with open(path, "rb") as fh:

@@ -24,9 +24,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import icons as icon_lib  # noqa: E402
+import style_product  # noqa: E402
 
 CAMERAS = {
     "low_angle": "low angle close to the floor or counter, camera looking slightly up",
+    "slight_down": "slightly above the product, camera looking a little downward",
     "eye_level": "eye-level view",
     "down_45": "about 45 degrees looking down",
     "top_down": "straight top-down view",
@@ -110,7 +112,7 @@ MODULE_KEYS = [
     "headline", "subtitle", "hero_number", "panels", "lines", "refs",
 ]
 OPTIONAL_KEYS = ["module", "label", "panels", "lines", "edition", "tone", "eyebrow", "fix", "seam", "product_source",
-                 "render_ref", "product_lock"]
+                 "render_ref", "product_lock", "product_library_sha256"]
 ALL_KEYS = set(IMAGE_KEYS) | set(MODULE_KEYS) | set(OPTIONAL_KEYS)
 ENGLISH_FIELDS = [
     "evidence", "human_action", "pet", "pet_action", "scene", "light",
@@ -335,6 +337,20 @@ def print_baseline(product, photos_dir=None):
         for error in errors:
             print(f"  - {error}")
         return 1
+    if product == style_product.PRODUCT_KEY:
+        if photos_dir:
+            print("FAIL  PW002-S: use the shared product library for approved views")
+            return 1
+        try:
+            library = style_product.load_product_library(style_product.SKU)
+            views = [library.resolve(asset_id) for asset_id, row in library.assets.items() if row["role"] == "geometry"]
+        except (ValueError, OSError) as exc:
+            print(f"FAIL  {exc}")
+            return 1
+        print(f"PRODUCT LIBRARY {library.sku} {library.version} {library.index_sha256}")
+        for row in views:
+            print(f"{row['id']}  {row['path']}")
+        return 0
     product_dir = ROOT / "products" / product
     parts = md_section_bullets(read(product_dir / "PRODUCT.md"), "Parts (prompt)")
     photos_dir = Path(photos_dir) if photos_dir else product_dir / "photos"
@@ -448,7 +464,7 @@ def check_words(fields, key, limit, errors):
         errors.append(f"{key} has more than {limit} words")
 
 
-def check_refs(refs, allowed_slots, product, index, errors):
+def check_refs(refs, allowed_slots, product, index, errors, library_sha256=None):
     """Validate reference lines. Return the attach list [(slot, path, purpose)]."""
     attach = []
     for slot_name in ("product", "anchor", "expression", "layout"):
@@ -467,6 +483,18 @@ def check_refs(refs, allowed_slots, product, index, errors):
             errors.append(f"ref {slot_name}: say what to take from it after '|'")
         elif CJK.search(purpose):
             errors.append(f"ref {slot_name}: the purpose after '|' must be in English")
+        if slot_name == "product" and product == style_product.PRODUCT_KEY:
+            try:
+                library = style_product.load_product_library(style_product.SKU)
+                if library_sha256 != library.index_sha256:
+                    raise ValueError("PW002-S: product library version missing or changed; compile the task again")
+                asset = style_product.resolve_reference(clean, library)
+                if asset["role"] not in {"geometry", "detail"}:
+                    raise ValueError(f"{clean}: the card's primary reference must be product geometry or a part")
+                attach.append((slot_name, asset["path"], purpose))
+            except (ValueError, OSError) as exc:
+                errors.append(str(exc))
+            continue
         row = index.get(clean)
         if row is None:
             errors.append(f"ref {slot_name}: '{clean}' is not listed in references/INDEX.csv")
@@ -532,6 +560,8 @@ def validate(path, index):
     source = (fields.get("product_source") or "generate").strip()
     if source not in ("render_ref", "generate"):
         errors.append("product_source must be render_ref or generate (UTA_STYLE.md 1.18)")
+    if fields.get("product") == style_product.PRODUCT_KEY and source != "generate":
+        errors.append("PW002-S: use the shared product library for approved geometry")
     render_ref = (fields.get("render_ref") or "").split("|")[0].strip()
     if source == "render_ref" and not render_ref:
         errors.append("product_source: render_ref needs a render_ref line (written by check_set.py)")
@@ -682,7 +712,7 @@ def validate_image(path, fields, refs, errors, warnings, kind, is_panel, look, i
         allowed_slots |= {"anchor", "expression"}
     if kind == "P" and not is_panel:
         allowed_slots.add("layout")
-    attach = check_refs(refs, allowed_slots, product, index, errors)
+    attach = check_refs(refs, allowed_slots, product, index, errors, fields.get("product_library_sha256"))
     if refs.get("product") is None:
         errors.append("ref product is required")
     if refs.get("expression") is not None and is_none(fields["pet"]):

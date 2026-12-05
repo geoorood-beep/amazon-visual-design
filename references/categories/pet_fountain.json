@@ -99,7 +99,7 @@
     {"product": "filter_pad", "date": "2026-11-19", "status": "待确认", "note": "替换滤垫本身就是耗材，可能配 round10l，关系没确认；它当主角时，饮水机只当背景"}
   ],
   "sources": [
-    {"url": "products/pw002_s/PRODUCT.md", "used_for": "无线款结构、配件参考 05–09", "opened": true},
+    {"url": "products/pw002_s/PRODUCT.md", "used_for": "无线款结构和设计文稿 P2 的共用库指引", "opened": true},
     {"url": "products/round10l/PRODUCT.md", "used_for": "龙头款部件清单", "opened": true},
     {"url": "products/filter_pad/PRODUCT.md", "used_for": "耗材类产品", "opened": true},
     {"url": "docs/PET_APPLIANCE_SELLING_POINT_VISUAL_STANDARD_v1.0.md", "used_for": "第 6 节喂水器卖点（历史文档，只作参考）", "opened": true}

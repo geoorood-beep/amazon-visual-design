@@ -40,7 +40,7 @@ Codex 最后还会生成一张验收表单（一图一格，成图和这张卡�
 |---|---|
 | 新增或修改产品事实 | `products/<产品>/PRODUCT.md` |
 | 给某个卖点增加或修改证明画面 | `products/<产品>/evidence_options.csv`（列的含义见 `UTA_STYLE.md` 1.10） |
-| 补产品参考图 | 放进 `products/<产品>/ref/`，在产品卡和 [references/INDEX.csv](references/INDEX.csv) 各加一行 |
+| 补产品参考图 | PW002-S 按[共用产品库接入](PRODUCT_LOCK.md#共用产品库接入)更新。仍使用仓库本地图的产品按其产品卡和 [references/INDEX.csv](references/INDEX.csv) 登记。 |
 | 补尺寸、规格照、部件关系 | 打开产品资料表（选填）填好，把生成的 `UTA-PRODUCT` 发给 Grok；或对 Codex 说「打开 <产品> 的产品资料表」 |
 | 产品有 3D 模型（工厂的 STP 等） | 把文件放进本机的 `products/<产品>/model/`（不会提交，仓库是公开的），对 Codex 说「用 3D 模型做 <产品>」。之后每张图的产品形状都从模型里按角度拿，场景和颜色由 Codex 生成，出图后自动比对形状（`UTA_STYLE.md` 1.18） |
 | 拿着实物拍照、量尺寸 | 对 Codex 说「出 <产品> 的参考图和尺寸表」，拿到一张 Excel 表：主体和配件各一行，贴前后左右上五面照片、写长宽高（全部选填），发回给 Grok 或 Codex |
@@ -60,8 +60,8 @@ Codex 最后还会生成一张验收表单（一图一格，成图和这张卡�
 | `UTA_STYLE.md` | 保留原编号和章节的详则，按入口选段读取 | 规则 |
 | `AGENTS.md` | 从短入口选择本轮出图和验收详则 | Codex 的入口 |
 | `grok/grok-UTAstyle-skill.md` | grok-UTAstyle skill 3.1：Grok 的操作步骤：每一步发什么消息、什么格式 | Grok 的入口 |
-| `products/` | 每款产品一张产品卡和参考图 | 数据 |
-| `references/INDEX.csv` | 全部可用参考图的索引 | 数据 |
+| `products/` | 产品卡、视角表及仍使用本地参考的产品资料 | 数据 |
+| `references/INDEX.csv` | 仓库内参考图索引 | 数据 |
 | `references/anchors/` | 认可过的自家成图，作风格锚 | 数据 |
 | `cards/` | 图位卡。`_TEMPLATE.md` 是空白模板 | 数据 |
 | `tools/check_card.py` | 校验任务单和图位卡，拼出提示词 | 机制 |

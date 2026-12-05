@@ -29,6 +29,7 @@ import re
 import sys
 
 from usage_model import load_usage, requirement
+import style_product
 
 VERSION = "3.63"
 PRODUCT_LOCK_VERSION = VERSION
@@ -52,10 +53,12 @@ POOL_FILES = {"scenes": "scenes.csv", "pets": "pets.csv", "people": "people.csv"
 SHOT_ORDER = ["extreme_close", "close", "medium", "full", "wide"]
 CLOSE_SHOTS = {"extreme_close", "close"}
 FAR_SHOTS = {"full", "wide"}
-CAMERA_V2 = ["top_down", "down_45", "eye_level", "low_angle"]
+CAMERA_V2 = ["top_down", "down_45", "eye_level", "low_angle", "slight_down"]
 OVERHEAD = {"top_down", "down_45"}
+LIBRARY_ONLY_CAMERAS = {"slight_down"}
+LIBRARY_ONLY_VIEWS = {"side_three_quarter"}
 PRODUCT_VIEWS = ["front", "front_left", "front_right", "three_quarter_left",
-                 "three_quarter_right", "side_left", "side_right", "rear",
+                 "three_quarter_right", "side_left", "side_right", "side_three_quarter", "rear",
                  "cutaway"]
 INTERACTIONS = {
     "share_drink": "pet", "drink": "pet", "wait": "pet", "inspect": "pet",
@@ -91,6 +94,7 @@ VIEW_TEXT = {
     "three_quarter_right": "The product is seen at about 45 degrees from the front-right.",
     "side_left": "The product is seen from its left side.",
     "side_right": "The product is seen from its right side.",
+    "side_three_quarter": "The product follows the side three-quarter orientation of the reference.",
     "rear": "The product is seen from the back.",
     "cutaway": "A cutaway view that follows the registered structure reference exactly.",
 }
@@ -99,6 +103,7 @@ CAMERA_TEXT = {
     "down_45": "Camera looking down at about 45 degrees.",
     "eye_level": "Camera level with the subject.",
     "low_angle": "Camera close to the floor or table, looking slightly up.",
+    "slight_down": "Camera slightly above the product, looking a little downward.",
 }
 LIGHT_TEXT = {
     "side": "Light setup: hard side light from one window at about 90 degrees, a clear highlight band on the steel, the other side falling darker, short crisp shadows.",
@@ -121,7 +126,8 @@ VIEW_ANGLE = {"front": 0, "front_left": -15, "front_right": 15, "three_quarter_l
 VIEW_LABEL = {"front": "the front", "front_left": "slightly left of the front",
               "front_right": "slightly right of the front", "three_quarter_left": "the front-left at about 45 degrees",
               "three_quarter_right": "the front-right at about 45 degrees", "side_left": "its left side",
-              "side_right": "its right side", "rear": "the back", "cutaway": "a cutaway"}
+              "side_right": "its right side", "side_three_quarter": "the side at a three-quarter angle",
+              "rear": "the back", "cutaway": "a cutaway"}
 CASE_CAMERA_TEXT = ("Take the camera height, framing and composition from the style reference; "
                     "the product itself always follows the product reference.")
 # A special lens whose anchor is not one of that lens's own cases: the words decide the camera (1.17, 2.5).
@@ -384,6 +390,26 @@ def load_views(path):
     return rows
 
 
+def load_product_views(root, product, override=None):
+    """Validate the managed SKU's Style metadata against the only active source."""
+    path = os.path.join(root, "products", product, "ref_views.csv")
+    if product != style_product.PRODUCT_KEY:
+        return load_views(override or path), None
+    if override:
+        raise TaskError("PW002-S: --views cannot override the shared product library")
+    library = style_product.load_product_library(style_product.SKU)
+    rows = load_views(path)
+    for row in rows:
+        asset = style_product.resolve_reference(row["path"], library)
+        if asset["role"] not in {"geometry", "detail"} or asset.get("state") != row["state"]:
+            raise TaskError(f"{row['path']}: invalid product view reference")
+        if asset["role"] == "geometry":
+            view, camera, _ = style_product.camera_fields(asset)
+            if row["view"] != view or row["cameras"] != [camera]:
+                raise TaskError(f"{row['path']}: Style view or camera differs from the shared product library")
+    return rows, library
+
+
 def load_pools(root):
     """pools/*.csv -> {name: {id: row}} (UTA_STYLE.md 1.13)."""
     pools = {}
@@ -540,17 +566,22 @@ def card_state(card):
 DEFAULT_PRODUCT_PURPOSE = "product structure, proportions and finish only; not the scene, light or pose"
 
 
-def chosen_ref(card, views):
+def chosen_ref(card, views, reference_state=None):
     """The product reference to attach (1.4). The writer's own wins when it is registered and in the card's
     state: they may have named one part or accessory on purpose (a product card can require that). Only a
     missing, unregistered or wrong-state reference is replaced by the registered one closest to the card."""
     if not views:
         return None
-    own, state = product_ref_path(card), card_state(card)
+    own, state = product_ref_path(card), reference_state or card_state(card)
     for r in views:
         if r["path"] == own and r["state"] == state:
             return r
-    return nearest_ref(card, views)
+    return nearest_ref(card, views, state)
+
+
+def reference_state(card, pools):
+    unit = (pools or {}).get("product_lock_units", {}).get(card.slot, {})
+    return unit.get("structure_state", card_state(card))
 
 
 def product_ref_line(card, ref):
@@ -560,16 +591,18 @@ def product_ref_line(card, ref):
     return "  product: %s | %s" % (ref["path"], purpose or DEFAULT_PRODUCT_PURPOSE)
 
 
-def nearest_ref(card, views):
+def nearest_ref(card, views, reference_state=None):
     """The registered product reference closest to this card's view, camera and state (1.4, 1.15)."""
     if not views:
         return None
-    view, cam, state = card.f("product_view"), card.f("camera"), card_state(card)
+    view, cam, state = card.f("product_view"), card.f("camera"), reference_state or card_state(card)
     own = product_ref_path(card)
 
     def cost(r):
         if view == "cutaway" or r["view"] == "cutaway":
             angle = 0 if r["view"] == view else 1000
+        elif view == "side_three_quarter" or r["view"] == "side_three_quarter":
+            angle = 0 if r["view"] == view else 50
         else:
             a = abs(VIEW_ANGLE.get(r["view"], 0) - VIEW_ANGLE.get(view, 0)) % 360
             angle = min(a, 360 - a)
@@ -763,6 +796,13 @@ def check_card_v2(card, views, pools=None, evidence=None, grants=None, claims=No
     if style_error:
         errs.append(style_error)
     kind = card.kind
+    if (pools or {}).get("product_library") and (card.is_image or kind == "main"):
+        ref = product_ref_path(card)
+        state = reference_state(card, pools)
+        if ref and ref != "none" and not any(row["path"] == ref and row["state"] == state for row in views):
+            errs.append(f"{ref}: use an active PW002-S library asset for the card's product state")
+        if not any(row["state"] == state for row in views):
+            errs.append(f"PW002-S: no active product reference for {state}")
     if kind == "unknown":
         errs.append("slot 看不懂：%s" % card.slot)
         return errs
@@ -810,6 +850,8 @@ def check_card_v2(card, views, pools=None, evidence=None, grants=None, claims=No
         errs.append("camera 要写 %s 之一（close_up、wide 改写进 shot_size）" % " / ".join(CAMERA_V2))
     if view not in PRODUCT_VIEWS:
         errs.append("product_view 不认识：%s" % view)
+    if not (pools or {}).get("product_library") and (view in LIBRARY_ONLY_VIEWS or cam in LIBRARY_ONLY_CAMERAS):
+        errs.append("side_three_quarter and slight_down require a shared product library asset")
     if inter not in INTERACTIONS:
         errs.append("interaction 不认识：%s" % inter)
     if light not in LIGHT_SETUPS:
@@ -826,7 +868,7 @@ def check_card_v2(card, views, pools=None, evidence=None, grants=None, claims=No
         errs.append("focus=%s 不在任何产品参考图的 parts 里（%s）；谁也没拍过的部位不画（1.4）"
                     % (focus, ";".join(sorted(parts))))
     ref = product_ref_path(card)
-    if ref and ref not in [r["path"] for r in views]:
+    if ref and (ref != "none" or not (pools or {}).get("product_library")) and ref not in [r["path"] for r in views]:
         errs.append("refs.product 用的 %s 没有登记在 ref_views.csv 里（1.4）" % ref)
     if shot in CLOSE_SHOTS and focus == "whole":
         errs.append("%s 的 focus 不能是 whole，写出焦点部位" % shot)
@@ -876,11 +918,12 @@ def check_card_v2(card, views, pools=None, evidence=None, grants=None, claims=No
         usage = pools.get("usage")
         if usage is not None:
             state = card_state(card)
-            if state not in usage["states"]:
+            structure_state = reference_state(card, pools)
+            if state not in usage["states"] and structure_state not in usage["states"]:
                 errs.append("product_state 不认识：%s；可选 %s（1.15）" % (state, " / ".join(usage["states"])))
             fact = bound_fact(card)
             req = requirement(usage, fact)
-            if req and req["state"] and state != req["state"]:
+            if req and req["state"] and req["state"] not in (state, structure_state):
                 errs.append("%s 要求产品状态 %s，这张卡写的是 %s（依据：%s；1.15）"
                             % (fact, req["state"], state, req["source"]))
         if pools.get("model_ready") and pools.get("model"):
@@ -1670,7 +1713,7 @@ def compile_card(card, pools=None):
                 if card.refs.get("anchor", "").split("|")[0].strip().lower() not in ("", "none"):
                     own = lens_anchor(card, pools)
                     bits.append(CASE_LIGHT_TEXT if own and not own[2] else CASE_CAMERA_TEXT)
-                ref = chosen_ref(card, (pools or {}).get("views"))
+                ref = chosen_ref(card, (pools or {}).get("views"), reference_state(card, pools))
                 if (ref and not (pools or {}).get("formal_lock")
                         and ref["view"] != f["product_view"] and f["product_view"] in VIEW_LABEL):
                     bits.append("The product reference shows the product from %s; turn it to the view "
@@ -1698,10 +1741,13 @@ def compile_card(card, pools=None):
                 if looks:
                     tag = "Expression (anthropomorphic on purpose, still real fur and anatomy)"                         if expression_level(card, pools, "拟人") else "Expression"
                     val = join_sentence(val, "%s: %s." % (tag, "; ".join(looks)))
-        if image and key == "refs":
-            ref = chosen_ref(card, (pools or {}).get("views"))
+        if key == "refs" and (image or (pools or {}).get("product_library") and card.kind == "main"):
+            ref = chosen_ref(card, (pools or {}).get("views"), reference_state(card, pools))
             if ref:
-                extra = [product_ref_line(card, ref) if l.strip().startswith("product:") else l for l in extra]
+                if (pools or {}).get("product_library") and not any(l.strip().startswith("product:") for l in extra):
+                    extra = [product_ref_line(card, ref), *extra]
+                else:
+                    extra = [product_ref_line(card, ref) if l.strip().startswith("product:") else l for l in extra]
         out.append("%s: %s" % (key, val) if val else "%s:" % key)
         out.extend(extra)
         if (key == "canvas" and (card.is_image or card.kind == "main")
@@ -1733,6 +1779,8 @@ def emit_task(path, product, cards, pools=None, formal=False):
         lines.append("---")
         if formal:
             lines.append("product_lock: formal")
+        if (pools or {}).get("product_library") and (c.is_image or c.kind == "main"):
+            lines.append("product_library_sha256: %s" % pools["product_library"].index_sha256)
         lines.extend(compile_card(c, pools))
         lines.append("---")
         lines.append("")
@@ -1814,6 +1862,9 @@ def formal_product_lock(version, header, cards, lock_path=None):
                 raise TaskError("%s 锁定清单 %s=%s 与任务 %s 不同" % (card.slot, name, unit.get(name), value))
         if ((card.kind == "main" or card.f("shot_size") in CLOSE_SHOTS) and unit["route"] == "reference"):
             raise TaskError("%s 的主图或近景须使用产品合成层或实拍" % card.slot)
+        if header["product"] == style_product.PRODUCT_KEY and (ref := style_product.REFERENCE.fullmatch(product_ref_path(card))):
+            if not any(lock["assets"][asset]["id"] == ref[1] for asset in unit["references"]):
+                raise TaskError(f"{card.slot}: the registered card asset {ref[1]} is missing from the formal inputs")
     return lock
 
 
@@ -1837,6 +1888,9 @@ def run(task_path, emit=None, views_path=None, root=".", state=None, out=sys.std
         p("PRODUCT LOCK  %s  正式任务素材与图位已核对" % product_lock)
 
     if version == 1:
+        if product == style_product.PRODUCT_KEY:
+            p("TASK ERROR: PW002-S 需要现行 UTA-TASK v2 或已编译的共享产品库执行单")
+            return 2
         p("LEGACY v1: 只给警告，不做 2.6 的硬检查。")
         for c in cards:
             for w in check_card_legacy(c):
@@ -1859,12 +1913,13 @@ def run(task_path, emit=None, views_path=None, root=".", state=None, out=sys.std
             p("EMIT %s（v1 原样）  下一步：python tools/check_card.py --task %s" % (emit, emit))
         return 0
 
-    vpath = views_path or os.path.join(root, "products", product, "ref_views.csv")
     try:
-        views = load_views(vpath)
-    except TaskError as e:
+        views, library = load_product_views(root, product, views_path)
+    except (OSError, ValueError, TaskError) as e:
         p("TASK ERROR: %s" % e)
         return 2
+    if library:
+        p(f"PRODUCT LIBRARY {library.sku} {library.version} {library.index_sha256}")
     for r in views:
         if not r["checked"]:
             p("WARN [1.4] %s 的覆盖范围还没有人对照原图确认（checked 不是 yes）" % r["path"])
@@ -1912,10 +1967,12 @@ def run(task_path, emit=None, views_path=None, root=".", state=None, out=sys.std
         p("storyline=%s %s  cast=%s" % (sid, storylines[sid].get("name", ""), " ".join(pools["cast"]) or "-"))
     pools["usage"] = load_usage(root, product)
     import product_model
-    pools["model_ready"] = product_model.is_ready(root, product)
-    pools["model"] = product_model.load_model(root, product)
+    pools["product_library"] = library
+    pools["product_lock_units"] = lock["units"] if lock else {}
+    pools["model_ready"] = not library and product_model.is_ready(root, product)
+    pools["model"] = None if library else product_model.load_model(root, product)
     pools["product"] = product
-    pools["renderer"] = product_model.renderer()
+    pools["renderer"] = None if library else product_model.renderer()
     if pools["model_ready"]:
         p("product_source: 3D 路线开启（1.18）；渲染器 %s" % (pools["renderer"] or "没装，全部照常生成"))
     core = [v for v in re.split(r"[;,+\s]+", header.get("core", "")) if v]

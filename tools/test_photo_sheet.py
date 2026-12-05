@@ -11,6 +11,7 @@ import shutil
 import tempfile
 import unittest
 import zipfile
+from unittest.mock import patch as mock_patch
 
 from openpyxl import load_workbook
 from openpyxl.drawing.image import Image as XLImage
@@ -95,7 +96,11 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp)
-        self.xlsx, _ = ps.build(ROOT, FORM, os.path.join(self.tmp, "sheet.xlsx"))
+        approved_asset = os.path.join(self.tmp, "approved.png")
+        with open(approved_asset, "wb") as fh:
+            fh.write(png("green"))
+        with mock_patch("style_product.resolve_reference", return_value={"path": approved_asset}):
+            self.xlsx, _ = ps.build(ROOT, FORM, os.path.join(self.tmp, "sheet.xlsx"))
 
     def read(self):
         block, folder, _ = ps.read(ROOT, self.xlsx, os.path.join(self.tmp, "in"))
@@ -200,7 +205,7 @@ class ReadTest(Base):
         self.assertIn("warnings: 黑色圆柱（上宽下窄） 的长 写的「约6」不是数字，没用", block)
         self.assertIn("不锈钢桶身（含顶盘） 备注：控制头高出盆沿约 55 mm", block)
         self.assertIn("front.png（替换）", block)
-        self.assertIn("rear.png（新增）", block)
+        self.assertIn("rear.png（替换）", block)
         self.assertIn("top_down.png（替换）", block)
         for name, color in (("front", "green"), ("top_down", "white"), ("rear", "red"), ("part_P3_side_left", "blue")):
             path = os.path.join(folder, name + ".png")

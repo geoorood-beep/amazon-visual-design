@@ -118,6 +118,8 @@ def validate_rows(rows, where):
 
 
 def validate(root=ROOT):
+    import style_product
+
     errors = []
     try:
         errors += validate_rows(read_rows(os.path.join(root, COMMON)), COMMON)
@@ -136,8 +138,14 @@ def validate(root=ROOT):
         where = "products/%s/checks.csv" % name
         errors += validate_rows(rows, where)
         for r in rows:
-            if r["ref"] and not os.path.isfile(os.path.join(root, r["ref"])):
-                errors.append("%s %s: ref %s does not exist" % (where, r["id"], r["ref"]))
+            ref = r["ref"]
+            if not ref:
+                continue
+            if name == style_product.PRODUCT_KEY:
+                if not style_product.REFERENCE.fullmatch(ref):
+                    errors.append(f"{where} {r['id']}: use an active PW002-S product library reference")
+            elif not os.path.isfile(os.path.join(root, ref)):
+                errors.append("%s %s: ref %s does not exist" % (where, r["id"], ref))
     return errors
 
 
@@ -161,11 +169,17 @@ def build_schema(checks):
 
 
 def ref_images(root, checks):
+    import style_product
+
     refs = []
     for c in checks:
         if c["ref"] and c["ref"] not in refs:
             refs.append(c["ref"])
-    return [os.path.join(root, r) for r in refs[:1]]
+    try:
+        return [style_product.resolve_reference(r)["path"] if r.startswith("product-library:") else os.path.join(root, r)
+                for r in refs[:1]]
+    except (OSError, ValueError) as exc:
+        raise CheckError(str(exc)) from exc
 
 
 def parse_answers(text):

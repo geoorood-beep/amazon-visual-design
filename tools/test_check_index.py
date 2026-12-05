@@ -407,11 +407,11 @@ class FastPathTest(unittest.TestCase):
 
     def test_baseline_prints_the_fast_route(self):
         import subprocess, sys
-        out = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "check_card.py"), "--baseline", "pw002_s"],
+        out = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "check_card.py"), "--baseline", "filter_pad"],
                              capture_output=True, text=True, encoding="utf-8", cwd=ROOT,
                              env=dict(os.environ, PYTHONIOENCODING="utf-8")).stdout
         self.assertIn("== FAST", out)
-        self.assertIn("front: 01_front.png", out)
+        self.assertIn("products/filter_pad/photos/real_marble_5shots.webp", out)
         self.assertIn("ONE image", out)
         self.assertLess(out.index("== FAST"), out.index("== SLOW"))
 
@@ -474,86 +474,21 @@ class ImageBaselineDisambiguationTest(unittest.TestCase):
                 path = target.split("#", 1)[0]
                 self.assertTrue(os.path.isfile(os.path.join(ROOT, path)), name + " -> " + target)
 
-    def test_pw002_s_accessory_scope_does_not_rewrite_confirmed_rows(self):
+    def test_pw002_s_picker_only_references_the_shared_product_library(self):
         import csv
         card = self.read("products", "pw002_s", "PRODUCT.md")
-        self.assertIn("状态：已确认（2026-11-18）", card)
-        self.assertIn("### 配件参考（未确认）", card)
-        self.assertIn("2026-11-18 22:43", card)
-        self.assertIn("IMG_0638.jpg", card)
-        self.assertIn("IMG_0653.jpeg", card)
-        self.assertIn("不是连续的 12 个编号", card)
-        self.assertIn("旧第 13 张", card)
-        self.assertIn("白底", card)
-        for view in ("正面", "背面", "俯视", "斜角"):
-            self.assertIn(view, card)
-        self.assertIn("不继续 A+ 重做", card)
-        self.assertIn("主横幅重做", card)
+        self.assertIn("PW002-S/asset-index.json", card)
+        self.assertIn("Git 历史", card)
         with open(os.path.join(ROOT, "products", "pw002_s", "ref_views.csv"), encoding="utf-8", newline="") as fh:
             rows = list(csv.DictReader(fh))
-        confirmed = [
-            "products/pw002_s/ref/baseline_front.png",
-            "products/pw002_s/ref/baseline_side.png",
-            "products/pw002_s/ref/baseline_top_down.png",
-            "products/pw002_s/ref/baseline_three_quarter.png",
-            "products/pw002_s/ref/baseline_detail_1.png",
-            "products/pw002_s/ref/baseline_detail_2.png",
-            "products/pw002_s/ref/baseline_detail_3.png",
-            "products/pw002_s/ref/baseline_detail_4.png",
-            "products/pw002_s/ref/baseline_detail_5.png",
-            "products/pw002_s/ref/baseline_detail_6.png",
-            "products/pw002_s/ref/baseline_detail_7.png",
-            "products/pw002_s/ref/baseline_detail_8.png",
-        ]
-        uploaded = [
-            "products/pw002_s/ref/user_20261118_01_whole_top.jpg",
-            "products/pw002_s/ref/user_20261118_02_front_down.png",
-            "products/pw002_s/ref/user_20261118_03_side_left.png",
-            "products/pw002_s/ref/user_20261118_04_side_right.png",
-            "products/pw002_s/ref/user_20261118_05_connection.jpg",
-            "products/pw002_s/ref/user_20261118_06_pump_exploded.jpg",
-            "products/pw002_s/ref/user_20261118_07_button_panel.jpg",
-            "products/pw002_s/ref/user_20261118_08_accessory_back.jpg",
-            "products/pw002_s/ref/user_20261118_09_accessory_side.jpg",
-        ]
-        self.assertEqual([row["path"] for row in rows[:len(confirmed)]], confirmed)
-        self.assertEqual([row["path"] for row in rows[len(confirmed):]], uploaded)
-        self.assertTrue(all(row["checked"] == "yes" for row in rows[:len(confirmed)]))
-        self.assertEqual(
-            [(row["product_view"], row["cameras"], row["parts"]) for row in rows[:len(confirmed)]],
-            [
-                ("front", "eye_level", "whole;rim;water_window;control_head;front_opening"),
-                ("side_left", "eye_level", "whole;rim;control_head"),
-                ("front", "top_down", "whole;rim;control_head;tray;front_slot"),
-                ("three_quarter_left", "eye_level;down_45", "whole;rim;water_window;control_head"),
-                ("front", "eye_level", "rim"),
-                ("front", "eye_level", "water_window"),
-                ("front", "down_45", "tray;rim;control_head"),
-                ("front", "eye_level", "control_head"),
-                ("front", "top_down", "control_head;keys"),
-                ("front", "eye_level", "front_opening"),
-                ("front", "down_45", "tray"),
-                ("front", "top_down", "front_slot"),
-            ],
-        )
-        self.assertNotIn("part_", " ".join(row["path"] for row in rows))
-        by_path = {row["path"]: row for row in rows}
-        pump = by_path["products/pw002_s/ref/user_20261118_06_pump_exploded.jpg"]
-        back = by_path["products/pw002_s/ref/user_20261118_08_accessory_back.jpg"]
-        self.assertEqual(pump["product_view"], "front")
-        self.assertNotEqual(pump["product_view"], "cutaway")
-        self.assertEqual(pump["state"], "disassembled")
-        self.assertNotEqual(back["product_view"], "rear")
-        self.assertEqual(back["product_view"], "front")
-        self.assertIn("本轮用户上传的造型参考", card)
-        self.assertIn("不是早先12张", card)
-        self.assertNotIn("它是真实拆解照片", card)
-        self.assertIn("不写 `cutaway`", card)
-        self.assertIn("不写 `rear`", card)
-        plan = self.read("products", "pw002_s", "planning_round1.md")
-        self.assertIn("主图 1 张、副图 6 张、高级版 A+ 7 屏", plan)
-        sample = self.read("tools", "fixtures", "round10l_v2_task.md")
-        self.assertIn("cards: 23", sample)
+        self.assertTrue(all(row["path"].startswith("product-library:PW002-S/") for row in rows))
+        self.assertEqual([row["path"].rsplit("/", 1)[-1] for row in rows if row["state"] == "assembled"],
+                         ["V%02d" % n for n in range(1, 10)])
+        self.assertEqual({row["path"].rsplit("/", 1)[-1] for row in rows if row["state"] == "disassembled"},
+                         {"P2-front", "P2-rear", "P2-left", "P2-right", "P2-top"})
+        self.assertFalse(any(row["product_view"] == "cutaway" for row in rows))
+        self.assertNotIn("products/pw002_s/ref/", self.read("references", "INDEX.csv"))
+        self.assertIn("主图 1 张、副图 6 张、高级版 A+ 7 屏", self.read("products", "pw002_s", "planning_round1.md"))
 
 
 

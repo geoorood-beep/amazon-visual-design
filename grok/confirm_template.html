@@ -117,6 +117,7 @@ h2{font-size:17px;margin:28px 0 10px}
   function code(s) { return String(s || "").split(/[ +]/)[0]; }
   function img(p, label, empty) {
     if (!p) return '<figure><div class="noimg">' + esc(empty) + '</div><figcaption>' + esc(label) + '</figcaption></figure>';
+    if (/^product-library:[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+$/.test(p)) return '<figure><div class="noimg">共用库原件<br>' + esc(p) + '</div><figcaption>' + esc(label) + '</figcaption></figure>';
     return '<figure><img loading="lazy" src="' + esc(url(p)) + '" alt="' + esc(label) + '" onerror="this.outerHTML=\'<div class=noimg>图片读不到<br>' + esc(p) + '</div>\'"><figcaption>' + esc(label) + '</figcaption></figure>';
   }
   var imgs = data.images || [];
