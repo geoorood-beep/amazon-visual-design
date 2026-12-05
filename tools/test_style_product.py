@@ -94,6 +94,16 @@ class StyleProductTest(unittest.TestCase):
             self.assertEqual(check_set.run(self.task(), root=ROOT, out=output), 2)
             self.assertIn("UTA_PRODUCT_LIBRARY", output.getvalue())
 
+    def test_retired_eye_level_angle_does_not_receive_another_view(self):
+        library = style_product.load_product_library("PW002-S")
+        views, _ = check_set.load_product_views(ROOT, "pw002_s")
+        card = check_set.Card("cards/pw002_s/S1_test.md", [
+            "card_version: 2", "product: pw002_s", "slot: S1", "product_view: side_three_quarter",
+            "camera: eye_level", "refs:", "  product: product-library:PW002-S/V09 | geometry only",
+        ])
+        errors = check_set.check_card_v2(card, views, {"product_library": library})
+        self.assertIn("PW002-S: V07 已停用，侧 45° 平视缺批准的同机位参考", errors)
+
     def test_formal_lock_requires_the_exact_shared_file_and_angle(self):
         library = style_product.load_product_library("PW002-S")
         index_asset = library.resolve("V01")

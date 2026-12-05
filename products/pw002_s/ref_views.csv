@@ -5,7 +5,6 @@ product-library:PW002-S/V03,side_left,slight_down,whole;rim;control_head,yes,ass
 product-library:PW002-S/V04,side_right,slight_down,whole;rim;control_head,yes,assembled
 product-library:PW002-S/V05,rear,eye_level,whole;rim;control_head;usb_c,yes,assembled
 product-library:PW002-S/V06,front,top_down,whole;rim;control_head;tray;front_slot;keys,yes,assembled
-product-library:PW002-S/V07,side_three_quarter,eye_level,whole;rim;water_window,yes,assembled
 product-library:PW002-S/V08,side_three_quarter,low_angle,whole;rim;water_window,yes,assembled
 product-library:PW002-S/V09,side_three_quarter,down_45,whole;rim;control_head;tray;water_window;keys,yes,assembled
 product-library:PW002-S/P2-front,front,eye_level,control_head;pump_head;front_opening;pump;stem;cable;filter_sponge,yes,disassembled

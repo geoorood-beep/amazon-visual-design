@@ -483,7 +483,7 @@ class ImageBaselineDisambiguationTest(unittest.TestCase):
             rows = list(csv.DictReader(fh))
         self.assertTrue(all(row["path"].startswith("product-library:PW002-S/") for row in rows))
         self.assertEqual([row["path"].rsplit("/", 1)[-1] for row in rows if row["state"] == "assembled"],
-                         ["V%02d" % n for n in range(1, 10)])
+                         ["V01", "V02", "V03", "V04", "V05", "V06", "V08", "V09"])
         self.assertEqual({row["path"].rsplit("/", 1)[-1] for row in rows if row["state"] == "disassembled"},
                          {"P2-front", "P2-rear", "P2-left", "P2-right", "P2-top"})
         self.assertFalse(any(row["product_view"] == "cutaway" for row in rows))

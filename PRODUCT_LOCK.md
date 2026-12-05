@@ -22,7 +22,7 @@ UTA Style 3.63 和 UTA Video 1.25 共用产品基准和文件校验。图片的�
 
 Style 原始任务单用 v2，`refs.product` 写 `product-library:PW002-S/<资产 ID>`，例如 `product-library:PW002-S/V02`。编译后的执行单锁定清单指纹，执行时再核对实际图片。正式 `lock.json` 把查询输出的 `library` 对象（`git_commit` 和 `index_sha256`）和 `baseline_version` 一起写入。原件按清单填写 `id`、版本、实际文件路径及 SHA-256。本轮制作的产品层或补拍实物以 `source_assets` 列出对应共用原件 ID，仍需独立核对衍生素材与原件。
 
-V03/V04 的任务机位写 `slight_down`。V06 写 `front`、`top_down` 并按原件读面板朝向。V07–V09 的产品朝向写 `side_three_quarter`，V08 的机位写 `low_angle`。外形用 `assembled` 且图位展示了另一运行状态时，在图位填写 `structure_state: "assembled"` 并在有序参考中加入对应 `state` 的实拍依据。缺资料或状态证据时退回该图位。
+V03/V04 的任务机位写 `slight_down`。V06 写 `front`、`top_down` 并按原件读面板朝向。V08 和 V09 的产品朝向写 `side_three_quarter`，V08 的机位写 `low_angle`。侧 45° 平视的 V07 已停用，须等到同机位确认原件才可调用。外形用 `assembled` 且图位展示了另一运行状态时，在图位填写 `structure_state: "assembled"` 并在有序参考中加入对应 `state` 的实拍依据。缺资料或状态证据时退回该图位。
 
 ## 生成方式
 

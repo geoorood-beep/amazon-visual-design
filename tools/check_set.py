@@ -803,6 +803,10 @@ def check_card_v2(card, views, pools=None, evidence=None, grants=None, claims=No
             errs.append(f"{ref}: use an active PW002-S library asset for the card's product state")
         if not any(row["state"] == state for row in views):
             errs.append(f"PW002-S: no active product reference for {state}")
+        if (card.f("product_view"), card.f("camera")) == ("side_three_quarter", "eye_level"):
+            if not any(row["state"] == state and row["view"] == "side_three_quarter" and
+                       "eye_level" in row["cameras"] for row in views):
+                errs.append("PW002-S: V07 已停用，侧 45° 平视缺批准的同机位参考")
     if kind == "unknown":
         errs.append("slot 看不懂：%s" % card.slot)
         return errs
