@@ -1,8 +1,8 @@
 # 亚马逊美工设计
 
-规则版本 **3.61**（2026-12-05）。这个仓库保存 Amazon 主图、副图和 A+ 的出图指引、产品事实、参考图索引和图位卡。
+规则版本 **3.62**（2026-12-05）。这个仓库保存 Amazon 主图、副图和 A+ 的出图指引、产品事实、参考图索引和图位卡。
 
-出图只有一份指引：**[UTA_STYLE.md](UTA_STYLE.md)**。写任务的 Grok 和出图的 Codex 读的是同一份。
+开工先读 **[UTA Style 短入口](UTA_STYLE_START.md)**，按图位和角色读 [UTA_STYLE.md](UTA_STYLE.md) 的对应详则。正式任务按 [产品保真与交付](PRODUCT_LOCK.md) 核对基准版本和实际成品。
 
 ## 怎么用
 
@@ -56,8 +56,9 @@ Codex 最后还会生成一张验收表单（一图一格，成图和这张卡�
 
 | 路径 | 内容 | 性质 |
 |---|---|---|
-| `UTA_STYLE.md` | 唯一的出图指引：标准、写任务单、出图、验收、校准 | 规则 |
-| `AGENTS.md` | 只有一句话：读 `UTA_STYLE.md` | Codex 的入口 |
+| `UTA_STYLE_START.md` | 按图位与角色定位当轮必读规则 | 短入口 |
+| `UTA_STYLE.md` | 保留原编号和章节的详则，按入口选段读取 | 规则 |
+| `AGENTS.md` | 从短入口选择本轮出图和验收详则 | Codex 的入口 |
 | `grok/grok-UTAstyle-skill.md` | grok-UTAstyle skill 3.1：Grok 的操作步骤：每一步发什么消息、什么格式 | Grok 的入口 |
 | `products/` | 每款产品一张产品卡和参考图 | 数据 |
 | `references/INDEX.csv` | 全部可用参考图的索引 | 数据 |

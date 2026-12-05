@@ -63,6 +63,49 @@ class ClientTests(unittest.TestCase):
     def test_failure_no_fallback(self): self.run_job(failure=RuntimeError('test auth failure'))
     def test_wrong_dimensions_blocked(self): self.run_job(actual=(1008, 1024))
 
+    def test_formal_edit_saves_actual_receipt_and_blocks_swapped_input(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            prompt = root / 'prompt.txt'
+            prompt.write_text('Fixture prompt', encoding='utf-8')
+            reference = root / 'reference.png'
+            png = (b'\x89PNG\r\n\x1a\n' + struct.pack('>I', 13) + b'IHDR'
+                   + struct.pack('>II', 1024, 1024) + b'\x08\x02\x00\x00\x00' + b'0000')
+            reference.write_bytes(png)
+            replacement = root / 'replacement.png'
+            replacement.write_bytes(png)
+            lock_path = root / 'lock.json'
+            product = {'sku': 'SAMPLE-01', 'configuration': 'retail', 'baseline_version': 'b1'}
+            view = {'view': 'front', 'camera': 'eye_level', 'state': 'assembled'}
+            lock = {
+                'schema': 'uta-product-lock/v1', 'workflow': 'style', 'rules_version': '3.62',
+                **product, 'product_key': 'sample', 'baseline_approved_by': 'approver', 'producer': 'maker',
+                'assets': {'geometry': {**product, **view, 'role': 'geometry', 'id': 'g', 'version': 'v1',
+                                        'path': str(reference), 'sha256': m.digest(png)}},
+                'required_checks': {'shape': {'role': 'geometry', 'required_visible': False}},
+                'units': {'S1': {**view, 'route': 'reference', 'references': ['geometry'],
+                                 'checks': {'shape': {'required_visible': False, 'assets': ['geometry']}}}},
+            }
+            lock_path.write_text(json.dumps(lock), encoding='utf-8')
+            response = {'data': [{'b64_json': base64.b64encode(png).decode()}]}
+            args = ['image25', 'edit', '--product-lock', str(lock_path), '--unit', 'S1',
+                    '--prompt-file', str(prompt), '--output-dir', str(root / 'out'), '--image']
+            with patch.object(m, 'credential', return_value='secret-test'), contextlib.redirect_stdout(io.StringIO()):
+                with patch.object(sys, 'argv', args + [str(replacement)]), patch.object(m, 'request') as call:
+                    with self.assertRaisesRegex(ValueError, 'differs from the approved file'):
+                        m.main()
+                    call.assert_not_called()
+                with patch.object(sys, 'argv', args + [str(reference)]), patch.object(m, 'request', return_value=(response, 'req-lock')) as call:
+                    m.main()
+                    call.assert_called_once()
+            log = json.loads((root / 'out' / 'manifest.json').read_text(encoding='utf-8'))
+            self.assertEqual(log['product_lock_unit'], 'S1')
+            self.assertEqual(log['product_lock_submission'], {
+                'backend': 'image25', 'id': 'req-lock',
+                'inputs': [{'path': str(reference.resolve()), 'sha256': m.digest(png)}],
+                'output': {'path': str((root / 'out' / 'candidate.png').resolve()), 'sha256': m.digest(png)},
+            })
+
     def test_sizes(self):
         for size in ['2000x2000', '1600x2000', '1952x800', '1280x960']:
             m.validate_size(size)

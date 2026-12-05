@@ -23,6 +23,7 @@ macOS `sips`; with neither, the original is embedded and a warning printed.
 import argparse
 import base64
 import datetime
+import hashlib
 import io
 import json
 import os
@@ -31,6 +32,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -225,9 +227,9 @@ def blind_summary(blind, paths):
     return {"ran": True, "fail": fails, "hints": hints, "right": right, "unseen": unseen}
 
 
-def entry(card, facts, blocks, folder, out_path, mode, blind=None):
+def entry(card, facts, blocks, folder, out_path, mode, blind=None, images=None):
     f = card.f
-    imgs = card_images(card, folder)
+    imgs = card_images(card, folder) if images is None else images
     kind = KIND_LABEL.get(card.kind, "")
     if card.kind == "screen":
         kind = "A+ 单场景" if card.module == "scene" else "A+ 模块"
@@ -262,13 +264,120 @@ def next_form(folder):
     return os.path.join(folder, "review_v%02d.html" % n), n
 
 
-def build(task_path, report_path=None, out_path=None, link=False, root=ROOT, template=TEMPLATE, mode=None):
+def formal_images(lock, cards, folder):
+    """Use the actual deliverable paths and check the two sizes of every A+ screen."""
+    from product_lock import LockError, check_exports
+
+    chosen = {}
+    for card in cards:
+        images = card_images(card, folder)
+        expected = 2 if card.kind == "screen" else 1
+        if len(images) != expected:
+            raise check_set.TaskError("%s 正式成图缺失，A+ 整屏需有电脑端和手机端两个版本" % card.slot)
+        chosen[card.slot] = images
+    try:
+        check_exports(lock, {slot: [path for _label, path in images] for slot, images in chosen.items()})
+    except LockError as exc:
+        raise check_set.TaskError(str(exc)) from exc
+    return chosen
+
+
+def image_dimensions(path):
+    try:
+        from PIL import Image
+    except ImportError:
+        if shutil.which("sips"):
+            result = subprocess.run(["sips", "-g", "pixelWidth", "-g", "pixelHeight", path],
+                                    capture_output=True, text=True)
+            size = re.findall(r"pixel(?:Width|Height):\s*(\d+)", result.stdout)
+            if result.returncode == 0 and len(size) == 2:
+                return tuple(int(n) for n in size)
+        raise check_set.TaskError("无法确认正式原图尺寸，需要 Pillow 或可运行的 sips")
+    with Image.open(path) as im:
+        observed = im.size
+        if im.format not in ("PNG", "JPEG"):
+            raise check_set.TaskError("正式交付使用 PNG 或 JPEG：%s" % path)
+        im.verify()
+        return observed
+
+
+def expected_export_size(card, label):
+    if card.kind == "main":
+        return (3840, 3840)
+    if card.kind == "sub":
+        return (3840, 4800)
+    if card.kind == "screen":
+        return (1464, 600) if label == "电脑端 1464×600" else (600, 450)
+    return None  # The panel is a reviewed source rather than a standalone listing upload.
+
+
+def validate_export_size(path, expected):
+    if expected is None:
+        return
+    if Path(path).suffix.lower() not in (".png", ".jpg", ".jpeg"):
+        raise check_set.TaskError("正式交付使用 PNG 或 JPEG：%s" % path)
+    actual = image_dimensions(path)
+    if actual != expected:
+        raise check_set.TaskError("%s 尺寸为 %d×%d，要求 %d×%d" % (Path(path).name, *actual, *expected))
+
+
+def package_delivery(delivery_dir, lock, cards, chosen):
+    """Stage approved listing bytes and publish the new directory after every digest matches."""
+    from product_lock import check_file
+
+    dest = Path(delivery_dir).expanduser().absolute()
+    if dest.exists() or dest.is_symlink():
+        raise check_set.TaskError("交付目录必须为新目录：%s" % dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".uta_delivery_", dir=dest.parent) as work:
+        staged = Path(work) / "delivery"
+        staged.mkdir()
+        delivered = []
+        for card in cards:
+            if card.kind == "panel":
+                continue
+            approvals = lock["units"][card.slot]["exports"]
+            by_path = {check_file(lock, approval["artifact"]): approval["artifact"]["sha256"]
+                       for approval in approvals}
+            for label, path in chosen[card.slot]:
+                path = Path(path).resolve()
+                raw = path.read_bytes()
+                sha = hashlib.sha256(raw).hexdigest()
+                if sha != by_path.get(path):
+                    raise check_set.TaskError("%s 的正式成图在验收后已改变" % path.name)
+                target = staged / path.name
+                with target.open("xb") as fh:
+                    fh.write(raw)
+                size = expected_export_size(card, label)
+                validate_export_size(target, size)
+                delivered.append({"slot": card.slot, "variant": label, "path": target.name,
+                                  "size": size, "sha256": sha})
+        manifest = {k: lock[k] for k in ("sku", "product_key", "configuration", "baseline_version", "rules_version")}
+        manifest["files"] = delivered
+        (staged / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+                                               encoding="utf-8")
+        if dest.exists() or dest.is_symlink():
+            raise check_set.TaskError("交付目录必须为新目录：%s" % dest)
+        staged.rename(dest)
+    return str(dest)
+
+
+def build(task_path, report_path=None, out_path=None, link=False, root=ROOT, template=TEMPLATE, mode=None,
+          product_lock=None, delivery_dir=None):
     """mode: 'preview' (default), 'full' or 'link'; link=True stays as an alias for mode='link'."""
     mode = mode or ("link" if link else "preview")
     with open(task_path, encoding="utf-8-sig") as fh:
-        _version, header, cards = check_set.parse_task(fh.read())
+        version, header, cards = check_set.parse_task(fh.read())
+    lock = check_set.formal_product_lock(version, header, cards, product_lock)
+    if delivery_dir and not lock:
+        raise check_set.TaskError("--delivery-dir 需要正式产品锁定清单")
     product = header["product"]
     folder = os.path.join(root, "outputs", product)
+    chosen = formal_images(lock, cards, folder) if lock else {}
+    if lock:
+        for card in cards:
+            for label, path in chosen[card.slot]:
+                validate_export_size(path, expected_export_size(card, label))
     if out_path:
         m = re.search(r"review_v(\d+)\.html$", out_path)
         round_no = int(m.group(1)) if m else 1
@@ -280,7 +389,7 @@ def build(task_path, report_path=None, out_path=None, link=False, root=ROOT, tem
             blocks = parse_report(fh.read())
     facts = load_facts(root, product)
     blind = load_blind(folder)
-    items = [entry(c, facts, blocks, folder, out_path, mode, blind) for c in cards]
+    items = [entry(c, facts, blocks, folder, out_path, mode, blind, images=chosen.get(c.slot)) for c in cards]
     data = {
         "product": product, "round": round_no,
         "blind_flagged": [it["slot"] for it in items if it["blind"] and (it["blind"]["fail"] or it["blind"]["unseen"])],
@@ -289,12 +398,17 @@ def build(task_path, report_path=None, out_path=None, link=False, root=ROOT, tem
         "generated": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
         "items": items,
     }
+    if lock:
+        data["product_lock"] = {"baseline_version": lock["baseline_version"], "configuration": lock["configuration"],
+                                "status": "verified"}
     with open(template, encoding="utf-8") as fh:
         page = fh.read()
     payload = json.dumps(data, ensure_ascii=False, indent=1).replace("</", "<\\/")
     page, count = SHEET_RE.subn(lambda m: m.group(1) + "\n" + payload + "\n" + m.group(3), page, count=1)
     if count != 1:
         raise check_set.TaskError("模板里找不到 id 为 sheet 的 JSON：%s" % template)
+    if delivery_dir:
+        data["delivery_dir"] = package_delivery(delivery_dir, lock, cards, chosen)
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
     with open(out_path, "w", encoding="utf-8") as fh:
         fh.write(page)
@@ -306,6 +420,8 @@ def main(argv=None):
     parser.add_argument("--task", default="outputs/task.md", help="task sheet of this round")
     parser.add_argument("--report", default="outputs/report.md", help="this round's report (4.4), optional")
     parser.add_argument("--out", help="output page; default outputs/<product>/review_vNN.html")
+    parser.add_argument("--product-lock", help="核对正式成图的产品锁定清单 JSON")
+    parser.add_argument("--delivery-dir", help="仅复制验收合格成图到该新目录，另写 SHA-256 清单")
     how = parser.add_mutually_exclusive_group()
     how.add_argument("--link", action="store_true", help="link images by relative path instead of embedding")
     how.add_argument("--full", action="store_true", help="embed the original images instead of JPEG previews")
@@ -313,8 +429,9 @@ def main(argv=None):
     mode = "link" if args.link else ("full" if args.full else "preview")
     del WARNINGS[:]
     try:
-        out_path, data = build(args.task, args.report, args.out, mode=mode)
-    except (OSError, check_set.TaskError) as exc:
+        out_path, data = build(args.task, args.report, args.out, mode=mode,
+                               product_lock=args.product_lock, delivery_dir=args.delivery_dir)
+    except (OSError, ValueError, check_set.TaskError) as exc:
         print("REVIEW FORM ERROR: %s" % exc)
         return 1
     missing = [it["slot"] for it in data["items"] if not it["images"]]
@@ -325,6 +442,10 @@ def main(argv=None):
         print("! %s" % warning)
     if missing:
         print("no image: %s" % ", ".join(missing))
+    if data.get("product_lock"):
+        print("PRODUCT LOCK verified for the exact reviewed output files")
+    if data.get("delivery_dir"):
+        print("DELIVERY %s" % data["delivery_dir"])
     print("Add this line at the end of the report: 验收表单：%s" % data["form"])
     return 0
 

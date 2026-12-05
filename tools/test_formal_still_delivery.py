@@ -1,0 +1,107 @@
+"""Exercise the formal review and delivery entry point with two real A+ images."""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import check_set
+import product_lock
+import review_form
+
+
+class FormalStillDeliveryTest(unittest.TestCase):
+    def setUp(self):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("fixture uses Pillow to produce real images")
+        self.Image = Image
+        workdir = tempfile.TemporaryDirectory()
+        self.addCleanup(workdir.cleanup)
+        self.root = Path(workdir.name)
+        self.folder = self.root / "outputs" / "sample"
+        self.folder.mkdir(parents=True)
+        self.task_path = self.root / "task.md"
+        self.lock_path = self.root / "lock.json"
+        self.form_path = self.root / "review.html"
+        self.delivery = self.root / "release"
+        self.task_path.write_text(
+            f"UTA-TASK v2\nproduct: sample\nproduct_lock: formal\n"
+            f"rules_version: {product_lock.RULES_VERSION['style']}\ncards: 1\n\n"
+            "=== cards/sample/P1_hero.md ===\n---\ncard_version: 2\n"
+            "product: sample\nslot: P1\nmodule: scene\nshot_size: wide\n"
+            "product_view: front\ncamera: eye_level\nproduct_state: assembled\n---\n",
+            encoding="utf-8",
+        )
+        self.geometry = self.save_image(self.root / "geometry.png", (64, 64))
+        self.desktop = self.save_image(self.folder / "P1_hero_desktop_1464x600_v01.png", (1464, 600))
+        self.mobile = self.save_image(self.folder / "P1_hero_mobile_600x450_v01.png", (600, 450))
+        self.candidate = self.save_image(self.root / "candidate.png", (256, 256))
+
+    def save_image(self, path, size):
+        self.Image.new("RGB", size, (35, 54, 95)).save(path)
+        return path
+
+    @staticmethod
+    def file_ref(path):
+        return {"path": str(path), "sha256": product_lock.digest(path)}
+
+    def write_lock(self):
+        product = {"sku": "SAMPLE-01", "configuration": "retail", "baseline_version": "b1"}
+        view = {"view": "front", "camera": "eye_level", "state": "assembled"}
+        lock = {
+            "schema": product_lock.SCHEMA, "workflow": "style", "rules_version": product_lock.RULES_VERSION["style"],
+            **product, "product_key": "sample", "baseline_approved_by": "approver", "producer": "maker",
+            "assets": {"geometry": {**product, **view, **self.file_ref(self.geometry),
+                                    "id": "geometry", "version": "v1", "role": "geometry"}},
+            "required_checks": {"shape": {"role": "geometry", "required_visible": False}},
+            "units": {"P1": {
+                **view, "route": "reference", "references": ["geometry"],
+                "checks": {"shape": {"required_visible": False, "assets": ["geometry"]}},
+                "submission": {"backend": "verified_runner", "id": "test-run", "verified_by": "worker",
+                               "evidence": self.file_ref(self.geometry), "inputs": [self.file_ref(self.geometry)],
+                               "output": self.file_ref(self.candidate)},
+                "exports": [{"artifact": self.file_ref(path), "candidate": self.file_ref(self.candidate),
+                             "reviewer": "reviewer", "verdict": "pass",
+                             "checks": {"shape": {"result": "pass", "evidence": self.file_ref(path)}}}
+                            for path in (self.desktop, self.mobile)],
+            }},
+        }
+        self.lock_path.write_text(json.dumps(lock), encoding="utf-8")
+
+    def build(self, lock=True):
+        return review_form.build(str(self.task_path), out_path=str(self.form_path), root=self.root, mode="link",
+                                 product_lock=str(self.lock_path) if lock else None, delivery_dir=self.delivery)
+
+    def test_approved_a_plus_files_are_delivered_together(self):
+        self.write_lock()
+        result, _ = self.build()
+        self.assertTrue(Path(result).is_file())
+        manifest = json.loads((self.delivery / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["sku"], "SAMPLE-01")
+        self.assertEqual([row["size"] for row in manifest["files"]], [[1464, 600], [600, 450]])
+        for row in manifest["files"]:
+            self.assertEqual(product_lock.digest(self.delivery / row["path"]), row["sha256"])
+
+    def test_changed_output_is_blocked(self):
+        self.write_lock()
+        self.save_image(self.mobile, (600, 451))
+        with self.assertRaisesRegex(check_set.TaskError, "changed file"):
+            self.build()
+        self.assertFalse(self.delivery.exists())
+
+    def test_approved_but_wrong_dimensions_are_blocked(self):
+        self.save_image(self.desktop, (1464, 601))
+        self.write_lock()
+        with self.assertRaisesRegex(check_set.TaskError, "1464×601，要求 1464×600"):
+            self.build()
+        self.assertFalse(self.delivery.exists())
+
+    def test_formal_task_cannot_deliver_without_lock(self):
+        with self.assertRaisesRegex(check_set.TaskError, "必须提供 --product-lock"):
+            self.build(lock=False)
+        self.assertFalse(self.delivery.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

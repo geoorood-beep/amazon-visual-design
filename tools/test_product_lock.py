@@ -1,0 +1,110 @@
+"""Regression checks for source selection and reviewed output identity."""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from product_lock import LockError, check_exports, check_inputs, compose_still, digest, load_lock, SCHEMA
+
+
+class ProductLockTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.path = self.root / "lock.json"
+        self.asset_fields = {"sku": "sample", "configuration": "retail",
+                             "baseline_version": "b1", "version": "v1"}
+        self.view = {"view": "front", "camera": "eye_level", "state": "assembled"}
+        camera = self.make_file("geometry.png", "geometry")
+        label = self.make_file("detail.png", "label reference")
+        self.plan = {
+            "schema": SCHEMA, "workflow": "style", "rules_version": "3.62",
+            "sku": "sample", "product_key": "sample", "configuration": "retail", "baseline_version": "b1",
+            "baseline_approved_by": "approver", "producer": "maker",
+            "assets": {
+                "geometry": {**camera, **self.asset_fields, **self.view, "id": "g", "role": "geometry"},
+                "label": {**label, **self.asset_fields, "id": "d", "role": "detail"},
+            },
+            "required_checks": {"window_markings": {"role": "detail", "required_visible": True}},
+            "units": {"S1": {**self.view, "route": "reference", "references": ["geometry", "label"],
+                             "checks": {"window_markings": {"required_visible": True, "assets": ["label"]}}}},
+        }
+
+    def ref(self, path):
+        return {"path": str(path), "sha256": digest(path)}
+
+    def make_file(self, name, content):
+        path = self.root / name
+        path.write_text(content, encoding="utf-8")
+        return self.ref(path)
+
+    def make_image(self, name, color, position=None):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("verified still composition uses Pillow")
+        image = Image.new("RGBA", (8, 8), color if position is None else (0, 0, 0, 0))
+        if position is not None:
+            image.putpixel(position, color)
+        path = self.root / name
+        image.save(path)
+        return self.ref(path)
+
+    def load(self):
+        self.path.write_text(json.dumps(self.plan), encoding="utf-8")
+        return load_lock(self.path, workflow="style", sku="sample")
+
+    def use_composite(self):
+        unit = self.plan["units"]["S1"]
+        product = self.make_image("layer.png", (20, 44, 230, 255), (4, 5))
+        self.plan["assets"]["layer"] = {**product, **self.asset_fields, **self.view,
+                                        "id": "layer", "role": "product_layer"}
+        unit.update(route="product_composite", source="layer")
+        return unit, product
+
+    def test_required_detail_cannot_use_full_scene_generation(self):
+        with self.assertRaisesRegex(LockError, "real capture or a product composite"):
+            self.load()
+
+    def test_missing_baseline_check_and_wrong_input_are_blocked(self):
+        unit, _ = self.use_composite()
+        data = self.load()
+        with self.assertRaisesRegex(LockError, "input count"):
+            check_inputs(data, "S1", [self.plan["assets"]["geometry"]["path"]])
+        with self.assertRaisesRegex(LockError, "approved file or order"):
+            check_inputs(data, "S1", [self.plan["assets"][k]["path"] for k in ("label", "geometry")])
+        unit["checks"] = {}
+        with self.assertRaisesRegex(LockError, "no product checks"):
+            self.load()
+
+    def test_wrong_sku_attachment_is_rejected(self):
+        self.use_composite()
+        self.plan["assets"]["geometry"]["sku"] = "other-model"
+        with self.assertRaisesRegex(LockError, "different sku"):
+            self.load()
+
+    def test_correct_composition_passes_and_replaced_delivery_does_not(self):
+        unit, product = self.use_composite()
+        bg = self.make_image("background.png", (240, 240, 240, 255))
+        unit["submission"] = {"backend": "verified_ui", "id": "example", "verified_by": "reviewer",
+                              "evidence": self.make_file("upload.json", "test proof"),
+                              "inputs": [self.plan["assets"][k] for k in unit["references"]], "output": bg}
+        output = self.root / "master.png"
+        evidence = self.root / "composition.json"
+        compose_still(self.load(), "S1", output, evidence)
+        output_ref = self.ref(output)
+        unit["exports"] = [{
+            "artifact": output_ref, "reviewer": "reviewer", "verdict": "pass", "candidate": bg,
+            "checks": {"window_markings": {"result": "pass", "evidence": output_ref}},
+            "production": {"method": "product_composite", "source": product,
+                           "artifact": output_ref, "evidence": self.ref(evidence)},
+        }]
+        self.assertEqual(check_exports(self.load(), {"S1": [output]}), {"S1": {output.resolve()}})
+        output.write_bytes(b"replacement")
+        with self.assertRaisesRegex(LockError, "changed file"):
+            check_exports(self.load(), {"S1": [output]})
+
+
+if __name__ == "__main__":
+    unittest.main()

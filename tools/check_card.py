@@ -17,6 +17,7 @@ Three kinds of card:
 import argparse
 import csv
 import re
+import shlex
 import sys
 from pathlib import Path
 
@@ -82,6 +83,22 @@ REF_LABEL = {
     "anchor": "style reference",
     "expression": "pet expression reference",
     "layout": "layout reference",
+    "geometry": "same-view product geometry reference",
+    "detail": "product detail evidence",
+    "state": "verified product state",
+    "product_layer": "approved product layer",
+    "capture": "real product capture",
+    "style": "style reference",
+    "scene": "scene reference",
+}
+LOCK_PURPOSE = {
+    "geometry": "match the product silhouette, proportions and component positions at this camera angle",
+    "detail": "read the attached product details and fixed markings only",
+    "state": "match the verified product state and physical behavior only",
+    "product_layer": "match the same-camera product placement, preserving this layer for final compositing",
+    "capture": "use as evidence of this exact product and state",
+    "style": "match the photographic style, light and color only",
+    "scene": "match the environment and staging only",
 }
 IMAGE_KEYS = [
     "card_version", "product", "slot", "canvas", "selling_point", "evidence",
@@ -93,7 +110,7 @@ MODULE_KEYS = [
     "headline", "subtitle", "hero_number", "panels", "lines", "refs",
 ]
 OPTIONAL_KEYS = ["module", "label", "panels", "lines", "edition", "tone", "eyebrow", "fix", "seam", "product_source",
-                 "render_ref"]
+                 "render_ref", "product_lock"]
 ALL_KEYS = set(IMAGE_KEYS) | set(MODULE_KEYS) | set(OPTIONAL_KEYS)
 ENGLISH_FIELDS = [
     "evidence", "human_action", "pet", "pet_action", "scene", "light",
@@ -900,6 +917,10 @@ def build_prompt(context, blocks):
     out.append("AVOID: " + blocks["AVOID"])
     if not is_none(fields.get("fix")):
         out.append("FIX: " + fields["fix"].rstrip(".") + ".")
+    if context.get("locked_route") == "product_composite":
+        out.append("OUTPUT FOR COMPOSITING: Generate the scene plate only. The references locate the "
+                   "product for scale, lighting and staging. Leave its space clear, retaining the floor "
+                   "and planned contact shadow for the approved product layer added after generation.")
     return "\n\n".join(out)
 
 
@@ -937,11 +958,25 @@ def print_copy(fields, icons=None):
 
 
 def print_package(context, blocks):
+    if context.get("locked_route"):
+        print(f"== PRODUCT LOCK: {context['locked_route']} ==")
+        if context["locked_route"] == "real_capture":
+            print(f"Use the registered real product capture: {context['locked_source']}")
+        elif context["locked_route"] == "product_composite":
+            print(f"Use the registered product layer in the final composite: {context['locked_source']}")
     if context["type"] == "module":
         print_module(context)
         return
     fields, kind = context["fields"], context["kind"]
     stem = output_stem(context)
+    if context.get("locked_route") == "real_capture":
+        print("== DIRECT ASSET ==")
+        print("Use the registered capture as the source for the final picture. Record its direct_asset receipt.")
+        print(f"Approved source: {context['locked_source']}")
+        print(f"Output stem: {stem}")
+        if kind != "M" and not context["panel"]:
+            print_copy(fields, context.get("icons"))
+        return
     print("== ATTACH THESE FILES TO THE IMAGE CALL, IN THIS ORDER ==")
     for i, (slot, ref_path, _purpose) in enumerate(context["attach"], start=1):
         print(f"{i}. {ref_path}   ({REF_LABEL[slot]})")
@@ -996,8 +1031,10 @@ def print_module(context):
     stem = output_stem(context)
     print(f"== MODULE {fields['slot']} ({module}): no image is generated for this card ==")
     print("1. Generate the panel images first, one at a time:")
+    lock_path = context.get("product_lock_path")
+    lock_argument = f" --product-lock {shlex.quote(str(lock_path))}" if lock_path else ""
     for panel in context["panels"]:
-        print(f"   python tools/check_card.py {panel['path'].relative_to(ROOT).as_posix()}")
+        print(f"   python tools/check_card.py {panel['path'].relative_to(ROOT).as_posix()}{lock_argument}")
     print("2. Compose two files from those panel images (UTA_STYLE.md 1.9):")
     print(f"   desktop {stem}_desktop_1464x600_v01.png")
     print(f"   mobile  {stem}_mobile_600x450_v01.png")
@@ -1072,11 +1109,12 @@ def set_notes(valid):
     return notes
 
 
-def check_cards(cards, index, states=None):
+def check_cards(cards, index, states=None, product_lock=None, lock=None):
     """Validate a list of card paths and print one line each. Return (valid, failed)."""
     failed, valid = [], []
+    locks = {lock["product_key"]: lock} if lock is not None else {}
     for card in cards:
-        errors, warnings, context = validate(card, index)
+        errors, warnings, context = validate_with_lock(card, index, product_lock, locks)
         rel = card.relative_to(ROOT).as_posix() if ROOT in card.parents else card.name
         state = f"  ({states[card]})" if states else ""
         if errors:
@@ -1092,12 +1130,12 @@ def check_cards(cards, index, states=None):
     return valid, failed
 
 
-def check_set(folder, index):
+def check_set(folder, index, product_lock=None):
     cards = sorted(p for p in folder.glob("*.md") if not p.name.startswith("_"))
     if not cards:
         print(f"no cards in {folder}")
         return 1
-    valid, failed = check_cards(cards, index)
+    valid, failed = check_cards(cards, index, product_lock=product_lock)
     notes = set_notes(valid)
     if notes:
         print("\nSet notes (fix these when writing cards; they do not block a single image):")
@@ -1167,19 +1205,85 @@ def parse_task(text):
     return product, result, errors
 
 
-def run_task(task_file, index):
-    product, cards, errors = parse_task(read(task_file))
+def get_product_lock(path, product):
+    from product_lock import load_lock
+
+    return load_lock(path, workflow="style", product_key=product)
+
+
+def apply_product_lock(context, lock):
+    from product_lock import LockError, check_file
+
+    fields = context["fields"]
+    slot = fields["slot"]
+    unit = lock["units"].get(slot)
+    if not unit:
+        raise LockError(f"{slot}: missing product lock unit")
+    module = context["type"] == "module"
+    if module != (unit["route"] == "derived") or unit["route"] == "no_product":
+        raise LockError(f"{slot}: wrong route for this product card")
+    if not module and context["kind"] != "M" and unit["camera"] != fields["camera"]:
+        raise LockError(f"{slot}: product lock camera differs from the card")
+    context["locked_route"] = unit["route"]
+    if unit.get("source"):
+        context["locked_source"] = str(check_file(lock, lock["assets"][unit["source"]]))
+    if not module:
+        assets = [lock["assets"][ref] for ref in unit["references"]]
+        context["attach"] = [(asset["role"], str(check_file(lock, asset)), LOCK_PURPOSE[asset["role"]])
+                             for asset in assets]
+        context["product_source"] = "generate"
+        context["render_ref"] = ""
+
+
+def validate_with_lock(target, index, product_lock=None, locks=None):
+    errors, warnings, context = validate(target, index)
+    if context and not errors:
+        fields = context["fields"]
+        if fields.get("product_lock") == "formal" and not product_lock:
+            errors.append("a formal card requires --product-lock")
+        if product_lock:
+            try:
+                sku = fields["product"]
+                lock = None if locks is None else locks.get(sku)
+                if lock is None:
+                    lock = get_product_lock(product_lock, sku)
+                    if locks is not None:
+                        locks[sku] = lock
+                apply_product_lock(context, lock)
+                context["product_lock_path"] = Path(product_lock).resolve()
+            except (OSError, ValueError) as exc:
+                errors.append(str(exc))
+    return errors, warnings, context
+
+
+def run_task(task_file, index, product_lock=None):
+    task = read(task_file)
+    product, cards, errors = parse_task(task)
+    header = task.split("===", 1)[0]
+    formal = re.search(r"^product_lock:\s*formal\s*$", header, re.M)
+    if formal and not product_lock:
+        errors.append("a formal task requires --product-lock")
+    lock = None
+    if product_lock and not errors:
+        try:
+            lock = get_product_lock(product_lock, product)
+        except (OSError, ValueError) as exc:
+            errors.append(str(exc))
+    slots = set()
     if not errors:
         for rel, body in cards:
             fields = dict(
                 line.split(":", 1) for line in body.splitlines() if ":" in line and not line.startswith(" ")
             )
             slot = fields.get("slot", "").strip()
+            slots.add(slot)
             name = Path(rel).name
             if slot and not (name.startswith(slot + "_") or name == slot + ".md"):
                 errors.append(f"{rel}: file name must start with its slot '{slot}_'")
             if fields.get("product", "").strip() not in ("", product):
                 errors.append(f"{rel}: card product differs from the task product '{product}'")
+        if lock and slots != lock["units"].keys():
+            errors.append("formal cards must cover exactly the declared product lock units")
     if errors:
         print("TASK ERROR  the task sheet is not usable; nothing was written")
         for error in errors:
@@ -1201,7 +1305,7 @@ def run_task(task_file, index):
         target.write_text(body, encoding="utf-8", newline="\n")
         paths.append(target)
 
-    valid, failed = check_cards(paths, index, states)
+    valid, failed = check_cards(paths, index, states, product_lock=product_lock, lock=lock)
     notes = set_notes(valid)
     if notes:
         print("\nSet notes (for the card writer; they do not block these images):")
@@ -1217,12 +1321,14 @@ def run_task(task_file, index):
     ]
     if images:
         print("\nNEXT  generate one image at a time, in this order. For each card run:")
+        lock_arg = f" --product-lock {shlex.quote(str(product_lock))}" if product_lock else ""
         for card, _context in images:
-            print(f"  python tools/check_card.py {card.relative_to(ROOT).as_posix()}")
+            print(f"  python tools/check_card.py {card.relative_to(ROOT).as_posix()}{lock_arg}")
     if modules:
         print("\nTHEN COMPOSE  after their panel images exist. For each module run:")
+        lock_arg = f" --product-lock {shlex.quote(str(product_lock))}" if product_lock else ""
         for card, _context in modules:
-            print(f"  python tools/check_card.py {card.relative_to(ROOT).as_posix()}")
+            print(f"  python tools/check_card.py {card.relative_to(ROOT).as_posix()}{lock_arg}")
     if failed:
         print("\nRETURN TO THE CARD WRITER  do not generate these; quote the FAIL lines above:")
         for rel in failed:
@@ -1238,6 +1344,7 @@ def main():
     parser.add_argument("--set", action="store_true", help="check every card in a folder")
     parser.add_argument("--task", action="store_true", help="split a task sheet into cards and check them")
     parser.add_argument("--baseline", action="store_true", help="shape baseline renders for a product id (UTA_STYLE 1.12)")
+    parser.add_argument("--product-lock", help="the formal product lock JSON")
     args = parser.parse_args()
     if args.baseline:
         return print_baseline(args.target)
@@ -1251,17 +1358,17 @@ def main():
         if not target.is_file():
             print(f"not a file: {args.target}")
             return 2
-        return run_task(target, index)
+        return run_task(target, index, product_lock=args.product_lock)
     if args.set:
         if not target.is_dir():
             print(f"not a folder: {args.target}")
             return 2
-        return check_set(target, index)
+        return check_set(target, index, product_lock=args.product_lock)
 
     if not target.is_file():
         print(f"not a file: {args.target}")
         return 2
-    errors, warnings, context = validate(target, index)
+    errors, warnings, context = validate_with_lock(target, index, args.product_lock)
     for warning in warnings:
         print(f"! {warning}")
     if errors:

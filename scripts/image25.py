@@ -105,6 +105,8 @@ def main():
         p.add_argument('--quality', choices=['low', 'medium', 'high', 'xhigh', 'max', 'auto'], default='high')
         if name == 'edit':
             p.add_argument('--image', action='append', required=True)
+            p.add_argument('--product-lock', type=Path, help='正式任务的产品锁定清单 JSON')
+            p.add_argument('--unit', help='锁定清单中的图位 ID，与 --product-lock 同用')
     args = parser.parse_args()
     if args.command == 'configure':
         if not sys.stdin.isatty():
@@ -121,8 +123,8 @@ def main():
             f.write(value + '\n')
         print('密钥已保存到项目外专用配置；尚未验证权限。请运行 check。')
         return
-    key = credential()
     if args.command == 'check':
+        key = credential()
         data, rid = request('/models/' + MODEL, key)
         if data.get('id') != MODEL:
             raise ValueError('返回模型与固定快照不一致')
@@ -137,19 +139,38 @@ def main():
                   quality=args.quality, output_format='png')
     route = '/images/generations'
     sources = []
+    lock = None
     if args.command == 'edit':
         if len(args.image) > 16:
             raise ValueError('本入口最多16张参考图')
+        if bool(args.product_lock) != bool(args.unit):
+            raise ValueError('--product-lock 与 --unit 必须一起提供')
+        if args.product_lock:
+            sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+            from product_lock import check_inputs, check_submission, load_lock
+
+            lock = load_lock(args.product_lock, workflow='style')
+            approved_inputs = check_inputs(lock, args.unit, args.image)
+            if lock['units'][args.unit]['route'] not in ('reference', 'product_composite'):
+                raise ValueError('此图位需要使用实拍素材或排版合成，不能提交生图')
         body, content_type, sources = multipart(fields, args.image)
+        if lock is not None:
+            approved_bytes = [(str(ref['path']), ref['sha256']) for ref in approved_inputs]
+            submitted_bytes = [(ref['path'], ref['sha256']) for ref in sources]
+            if submitted_bytes != approved_bytes:
+                raise ValueError('构造图像请求时的实际输入与锁定清单不一致')
         route = '/images/edits'
     else:
         body, content_type = json.dumps(fields).encode(), 'application/json'
+    key = credential()
     output = args.output_dir.resolve()
     output.mkdir(parents=True, exist_ok=False)
     manifest = dict(status='REQUEST_PREPARED', requested_model=MODEL, endpoint=BASE+route,
                     parameters={k:v for k,v in fields.items() if k != 'prompt'},
                     prompt_sha256=digest(prompt.encode()), inputs=sources,
                     utc=datetime.datetime.now(datetime.timezone.utc).isoformat(), qa='NOT_REVIEWED')
+    if lock is not None:
+        manifest.update(product_lock=str(args.product_lock.resolve()), product_lock_unit=args.unit)
     def log():
         (output/'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2))
     (output/'prompt.txt').write_text(prompt)
@@ -169,6 +190,11 @@ def main():
                         status='CANDIDATE_SAVED' if actual == expected else 'SIZE_MISMATCH')
         if actual != expected:
             raise ValueError('返回尺寸不同，保留原始候选，禁止拉伸修正')
+        if lock is not None:
+            submission = {'backend': 'image25', 'id': rid, 'inputs': sources,
+                          'output': {'path': str(image_path), 'sha256': manifest['output_sha256']}}
+            check_submission(lock, args.unit, submission)
+            manifest['product_lock_submission'] = submission
     except Exception as exc:
         manifest.update(status='BLOCKED', error=str(exc).replace(key, '[REDACTED]'))
         log()

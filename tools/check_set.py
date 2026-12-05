@@ -22,6 +22,7 @@ Standard library only. Does not read or modify check_card.py.
 """
 import argparse
 import csv
+import json
 import math
 import os
 import re
@@ -29,7 +30,8 @@ import sys
 
 from usage_model import load_usage, requirement
 
-VERSION = "3.54"
+VERSION = "3.62"
+PRODUCT_LOCK_VERSION = VERSION
 
 V2_IMAGE_FIELDS = ["shot_size", "product_view", "focus", "interaction",
                    "light_setup", "foreground"]
@@ -1661,7 +1663,8 @@ def compile_card(card, pools=None):
                     own = lens_anchor(card, pools)
                     bits.append(CASE_LIGHT_TEXT if own and not own[2] else CASE_CAMERA_TEXT)
                 ref = chosen_ref(card, (pools or {}).get("views"))
-                if ref and ref["view"] != f["product_view"] and f["product_view"] in VIEW_LABEL:
+                if (ref and not (pools or {}).get("formal_lock")
+                        and ref["view"] != f["product_view"] and f["product_view"] in VIEW_LABEL):
                     bits.append("The product reference shows the product from %s; turn it to the view "
                                 "described here and keep every part identical." % VIEW_LABEL[ref["view"]])
                 val = join_sentence(val, " ".join(bits))
@@ -1692,7 +1695,8 @@ def compile_card(card, pools=None):
                 extra = [product_ref_line(card, ref) if l.strip().startswith("product:") else l for l in extra]
         out.append("%s: %s" % (key, val) if val else "%s:" % key)
         out.extend(extra)
-        if key == "canvas" and (card.is_image or card.kind == "main") and (pools or {}).get("model_ready"):
+        if (key == "canvas" and (card.is_image or card.kind == "main")
+                and (pools or {}).get("model_ready") and not pools.get("formal_lock")):
             import product_model
             src = product_model.route(card.slot, ready=True, has_renderer=bool(pools.get("renderer")))
             out.append("product_source: %s" % src)
@@ -1709,11 +1713,17 @@ def compile_card(card, pools=None):
     return out
 
 
-def emit_task(path, product, cards, pools=None):
-    lines = ["UTA-TASK v1", "product: %s" % product, "cards: %d" % len(cards), ""]
+def emit_task(path, product, cards, pools=None, formal=False):
+    lines = ["UTA-TASK v1", "product: %s" % product, "cards: %d" % len(cards)]
+    if formal:
+        lines.append("product_lock: formal")
+        lines.append("rules_version: %s" % PRODUCT_LOCK_VERSION)
+    lines.append("")
     for c in cards:
         lines.append("=== %s ===" % c.path)
         lines.append("---")
+        if formal:
+            lines.append("product_lock: formal")
         lines.extend(compile_card(c, pools))
         lines.append("---")
         lines.append("")
@@ -1749,8 +1759,57 @@ def task_text_from(text):
     return text
 
 
+def formal_product_lock(version, header, cards, lock_path=None):
+    """Tie a formal product lock to the SKU, complete card set, and original camera fields."""
+    mode = header.get("product_lock", "preview")
+    if mode not in ("preview", "formal"):
+        raise TaskError("product_lock 只能写 preview 或 formal")
+    if not lock_path:
+        if mode == "formal":
+            raise TaskError("正式产品锁定任务必须提供 --product-lock")
+        return None
+    if version != 2:
+        raise TaskError("正式产品锁定需要原始 UTA-TASK v2 任务单")
+    if header.get("rules_version") != PRODUCT_LOCK_VERSION:
+        raise TaskError("正式任务头必须写 rules_version: %s" % PRODUCT_LOCK_VERSION)
+    from product_lock import LockError, load_lock
+
+    try:
+        lock = load_lock(lock_path, workflow="style", rules_version=PRODUCT_LOCK_VERSION,
+                         product_key=header["product"])
+    except (LockError, OSError, json.JSONDecodeError) as exc:
+        raise TaskError(str(exc)) from exc
+    units = lock["units"]
+    expected = {card.slot for card in cards}
+    missing = expected - units.keys()
+    extra = units.keys() - expected
+    if missing or extra:
+        raise TaskError("正式产品锁定图位范围与任务不一致，缺少 %s，多出 %s" % (
+            ", ".join(sorted(missing)) or "无", ", ".join(sorted(extra)) or "无"))
+    for card in cards:
+        unit = units[card.slot]
+        if card.f("product") != header["product"]:
+            raise TaskError("%s 的产品必须与正式任务 SKU 一致" % card.slot)
+        if card.kind == "screen" and card.module != "scene":
+            panels = [slot.strip() for slot in card.f("panels").split(",") if slot.strip()]
+            if unit["route"] != "derived" or unit.get("sources") != panels:
+                raise TaskError("%s 组合模块的来源必须与任务的小格顺序一致" % card.slot)
+            continue
+        if unit["route"] in ("derived", "no_product"):
+            raise TaskError("%s 的商品图位须声明实际产品来源" % card.slot)
+        fields = {"state": card_state(card)}
+        if card.kind != "main":
+            fields.update(view=card.f("product_view"), camera=card.f("camera"))
+        for name, value in fields.items():
+            if unit.get(name) != value:
+                raise TaskError("%s 锁定清单 %s=%s 与任务 %s 不同" % (card.slot, name, unit.get(name), value))
+        if ((card.kind == "main" or card.f("shot_size") in CLOSE_SHOTS) and unit["route"] == "reference"):
+            raise TaskError("%s 的主图或近景须使用产品合成层或实拍" % card.slot)
+    return lock
+
+
 # ---------------------------------------------------------------- main
-def run(task_path, emit=None, views_path=None, root=".", state=None, out=sys.stdout, render=True):
+def run(task_path, emit=None, views_path=None, root=".", state=None, out=sys.stdout, render=True, product_lock=None):
     def p(*a):
         print(*a, file=out)
 
@@ -1758,12 +1817,15 @@ def run(task_path, emit=None, views_path=None, root=".", state=None, out=sys.std
     try:
         text = read_text(task_path)
         version, header, cards = parse_task(text)
+        lock = formal_product_lock(version, header, cards, product_lock)
     except (OSError, TaskError) as e:
         p("TASK ERROR: %s" % e)
         return 2
     product = header["product"]
     scope = header.get("scope", "full")
     p("version=v%d  product=%s  scope=%s  cards=%d" % (version, product, scope, len(cards)))
+    if lock:
+        p("PRODUCT LOCK  %s  正式任务素材与图位已核对" % product_lock)
 
     if version == 1:
         p("LEGACY v1: 只给警告，不做 2.6 的硬检查。")
@@ -1926,10 +1988,16 @@ def run(task_path, emit=None, views_path=None, root=".", state=None, out=sys.std
             fh.write(task_text_from(text))
 
     ok_cards = [c for c in cards if c.slot not in card_errs]
+    if lock and card_errs:
+        p("PRODUCT LOCK  正式任务有待修正图位，本轮不生成执行单")
+        return 1
     if emit:
-        emit_task(emit, product, ok_cards, pools)
-        p("EMIT %s（%d 张卡，已换成 card_version 1）  下一步：python tools/check_card.py --task %s"
-          % (emit, len(ok_cards), emit))
+        pools["formal_lock"] = bool(lock)
+        emit_task(emit, product, ok_cards, pools, formal=bool(lock))
+        import shlex
+        lock_arg = " --product-lock " + shlex.quote(str(product_lock)) if lock else ""
+        p("EMIT %s（%d 张卡，已换成 card_version 1）  下一步：python tools/check_card.py --task %s%s"
+          % (emit, len(ok_cards), shlex.quote(str(emit)), lock_arg))
         if pools.get("render_jobs"):
             import product_model
             product_model.save_jobs(root, product, pools["render_jobs"])
@@ -1950,8 +2018,10 @@ def main(argv=None):
     ap.add_argument("--root", default=".", help="repository root (default: current directory)")
     ap.add_argument("--state", help="saved full task for scope: patch (default: <task dir>/task_full_v2.md)")
     ap.add_argument("--no-render", action="store_true", help="list the 3D angles but do not render them now")
+    ap.add_argument("--product-lock", help="正式任务的产品锁定清单 JSON")
     args = ap.parse_args(argv)
-    return run(args.task, args.emit, args.views, args.root, args.state, render=not args.no_render)
+    return run(args.task, args.emit, args.views, args.root, args.state, render=not args.no_render,
+               product_lock=args.product_lock)
 
 
 if __name__ == "__main__":

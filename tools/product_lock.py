@@ -1,0 +1,397 @@
+"""Shared UTA product lock for formal still and video deliverables."""
+import argparse
+import hashlib
+import json
+import re
+import sys
+from pathlib import Path
+
+SCHEMA = "uta-product-lock/v1"
+RULES_VERSION = {"style": "3.62", "video": "1.24"}
+PRODUCT_ROLES = {"geometry", "detail", "state", "product_layer", "capture"}
+ALL_ROLES = PRODUCT_ROLES | {"style", "scene"}
+ROUTES = {"reference", "product_composite", "real_capture", "no_product", "derived"}
+BACKENDS = {"image25", "verified_ui", "direct_asset", "verified_runner"}
+SHA256 = re.compile(r"[0-9a-f]{64}")
+
+
+class LockError(ValueError):
+    """A formal deliverable cannot proceed with this lock."""
+
+
+def _dict(value, name):
+    if not isinstance(value, dict):
+        raise LockError(f"{name}: expected an object")
+    return value
+
+
+def _list(value, name, nonempty=False):
+    if not isinstance(value, list) or (nonempty and not value):
+        raise LockError(f"{name}: expected {'a nonempty' if nonempty else 'a'} list")
+    return value
+
+
+def _text(value, name):
+    if not isinstance(value, str) or not value.strip():
+        raise LockError(f"{name}: missing text")
+    return value
+
+
+def _keys(value, name, available, nonempty=False):
+    keys = [_text(key, name) for key in _list(value, name, nonempty)]
+    if len(keys) != len(set(keys)) or not set(keys) <= set(available):
+        raise LockError(f"{name}: repeated or unknown key")
+    return keys
+
+
+def digest(path):
+    with Path(path).open("rb") as stream:
+        result = hashlib.sha256()
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            result.update(chunk)
+    return result.hexdigest()
+
+
+def _path(data, path):
+    return (data["_directory"] / _text(path, "file.path")).resolve()
+
+
+def check_file(data, ref):
+    """Resolve a local artifact and verify its content fingerprint."""
+    ref = _dict(ref, "file")
+    path = _path(data, ref.get("path"))
+    expected = ref.get("sha256")
+    if not isinstance(expected, str) or not SHA256.fullmatch(expected):
+        raise LockError(f"{path.name}: invalid SHA-256")
+    if not path.is_file() or not path.stat().st_size or digest(path) != expected:
+        raise LockError(f"{path.name}: missing, empty or changed file")
+    return path
+
+
+def _matched_asset(unit, asset):
+    return all(unit[k] == asset.get(k) for k in ("view", "camera", "state"))
+
+
+def _validate_assets(data):
+    for key, asset in data["assets"].items():
+        asset = _dict(asset, f"asset {key}")
+        for field in ("id", "version", "role"):
+            _text(asset.get(field), f"{key}.{field}")
+        role = asset["role"]
+        if role not in ALL_ROLES:
+            raise LockError(f"{key}: unknown asset role")
+        if role in PRODUCT_ROLES:
+            for field in ("sku", "configuration", "baseline_version"):
+                if asset.get(field) != data[field]:
+                    raise LockError(f"{key}: different {field}")
+        if role in {"geometry", "product_layer", "capture"}:
+            for field in ("view", "camera", "state"):
+                _text(asset.get(field), f"{key}.{field}")
+        elif role == "state":
+            _text(asset.get("state"), f"{key}.state")
+        check_file(data, asset)
+
+
+def _validate_unit(data, name, unit):
+    unit = _dict(unit, name)
+    route = _text(unit.get("route"), f"{name}.route")
+    if route not in ROUTES:
+        raise LockError(f"{name}: unknown route")
+    inventory = data["assets"]
+    checks = _dict(unit.get("checks"), f"{name}.checks")
+    refs = _keys(unit.get("references", []), f"{name}.references", inventory)
+    assets = [inventory[key] for key in refs]
+    if route == "derived":
+        parents = _keys(unit.get("sources"), f"{name}.sources", data["units"], True)
+        if refs or checks or any(_dict(data["units"][p], p).get("route") == "derived" for p in parents):
+            raise LockError(f"{name}: derived units require source units and their own export review")
+        return
+    if route == "no_product":
+        if checks or any(asset["role"] in PRODUCT_ROLES for asset in assets):
+            raise LockError(f"{name}: product-free unit has product references or checks")
+        return
+    for field in ("view", "camera", "state"):
+        _text(unit.get(field), f"{name}.{field}")
+    if not checks:
+        raise LockError(f"{name}: no product checks")
+    if not any(a["role"] == "geometry" and _matched_asset(unit, a) for a in assets):
+        raise LockError(f"{name}: no same-view, camera and state geometry attached")
+    for asset in assets:
+        if asset["role"] == "state" and asset["state"] != unit["state"]:
+            raise LockError(f"{name}: state evidence for a different state attached")
+    if route in {"product_composite", "real_capture"}:
+        role = "product_layer" if route == "product_composite" else "capture"
+        source = inventory.get(_text(unit.get("source"), f"{name}.source"), {})
+        if source.get("role") != role or not _matched_asset(unit, source):
+            raise LockError(f"{name}: route needs a matching approved {role}")
+    for key, policy in data["required_checks"].items():
+        if any(unit[field] != value for field, value in policy.get("when", {}).items()):
+            continue
+        planned = _dict(checks.get(key), f"{name}.{key} required by approved baseline")
+        if policy["required_visible"] and planned.get("required_visible") is not True:
+            raise LockError(f"{name}.{key}: approved baseline requires a visible check")
+        if not any(inventory.get(ref, {}).get("role") == policy["role"]
+                   for ref in _keys(planned.get("assets"), f"{name}.{key}.assets", refs, True)):
+            raise LockError(f"{name}.{key}: missing baseline evidence role {policy['role']}")
+    for key, spec in checks.items():
+        spec = _dict(spec, f"{name}.{key}")
+        if not isinstance(spec.get("required_visible"), bool):
+            raise LockError(f"{name}.{key}: visibility must be explicit")
+        evidence = _keys(spec.get("assets"), f"{name}.{key}.assets", refs, True)
+        for ref in evidence:
+            if inventory[ref]["role"] not in PRODUCT_ROLES:
+                raise LockError(f"{name}.{key}: style or scene cannot prove a product detail")
+        if spec["required_visible"] and route == "reference":
+            raise LockError(f"{name}.{key}: required details need real capture or a product composite")
+
+
+def load_lock(path, *, workflow, rules_version=None, sku=None, product_key=None):
+    """Load the pinned plan and check its local baseline files."""
+    path = Path(path).resolve()
+    data = _dict(json.loads(path.read_text(encoding="utf-8")), "product lock")
+    if data.get("schema") != SCHEMA or workflow not in RULES_VERSION or data.get("workflow") != workflow:
+        raise LockError("unsupported lock schema or workflow")
+    if data.get("rules_version") != (rules_version or RULES_VERSION[workflow]):
+        raise LockError("product lock has a different rules version")
+    for key in ("sku", "configuration", "baseline_version", "baseline_approved_by", "producer"):
+        _text(data.get(key), key)
+    if sku is not None and data["sku"] != sku:
+        raise LockError("task SKU and product baseline SKU differ")
+    if workflow == "style":
+        key = _text(data.get("product_key"), "Style product_key")
+        if product_key is not None and key != product_key:
+            raise LockError("task product key and product baseline key differ")
+    data["_directory"] = path.parent
+    _dict(data.get("assets"), "assets")
+    policies = _dict(data.get("required_checks"), "required_checks")
+    if not policies:
+        raise LockError("approved baseline must declare checks")
+    for key, policy in policies.items():
+        policy = _dict(policy, f"baseline check {key}")
+        when = _dict(policy.get("when", {}), f"baseline check {key}.when")
+        if (not set(when) <= {"view", "camera", "state"} or
+                policy.get("role") not in PRODUCT_ROLES or
+                not isinstance(policy.get("required_visible"), bool)):
+            raise LockError(f"baseline check {key}: invalid rule")
+        for value in when.values():
+            _text(value, f"baseline check {key}.when")
+    units = _dict(data.get("units"), "units")
+    if not units:
+        raise LockError("missing units")
+    _validate_assets(data)
+    for key, unit in units.items():
+        _validate_unit(data, key, unit)
+    return data
+
+
+def _unit(data, name):
+    if name not in data["units"]:
+        raise LockError(f"{name}: missing product lock unit")
+    return data["units"][name]
+
+
+def check_inputs(data, unit, paths, *, extra_inputs=()):
+    """Compare the ordered actual input filenames and bytes to the approved plan."""
+    approved = [data["assets"][key] for key in _unit(data, unit).get("references", [])]
+    approved += [{"path": str(Path(p).resolve()), "sha256": digest(p)} for p in extra_inputs]
+    actual = [Path(p).resolve() for p in paths]
+    if len(actual) != len(approved):
+        raise LockError(f"{unit}: input count differs from the approved plan")
+    rows = []
+    for path, item in zip(actual, approved):
+        if path != check_file(data, item):
+            raise LockError(f"{unit}: input {path.name} differs from the approved file or order")
+        rows.append({"path": str(path), "sha256": item["sha256"]})
+    return rows
+
+
+def check_submission(data, unit, receipt, *, extra_inputs=()):
+    receipt = _dict(receipt, f"{unit}.submission")
+    backend = receipt.get("backend")
+    if backend not in BACKENDS:
+        raise LockError(f"{unit}: unknown submission backend")
+    _text(receipt.get("id"), f"{unit}.submission.id")
+    if backend in {"verified_ui", "verified_runner"}:
+        _text(receipt.get("verified_by"), f"{unit}.submission.verified_by")
+        check_file(data, receipt.get("evidence"))
+    listed = _list(receipt.get("inputs"), f"{unit}.submission.inputs")
+    check_inputs(data, unit, [check_file(data, item) for item in listed], extra_inputs=extra_inputs)
+    output = check_file(data, receipt.get("output"))
+    if backend == "direct_asset":
+        row = _unit(data, unit)
+        if row["route"] != "real_capture" or output != check_file(data, data["assets"][row["source"]]):
+            raise LockError(f"{unit}: direct asset must be the registered real capture")
+    return output
+
+
+def _check_production(data, unit, record, artifact):
+    row = data["units"][unit]
+    route = row["route"]
+    if route not in {"real_capture", "product_composite"}:
+        return
+    source = check_file(data, data["assets"][row["source"]])
+    if route == "real_capture" and artifact == source:
+        return
+    proof = _dict(record.get("production"), f"{unit}.production")
+    if proof.get("method") != route or check_file(data, proof.get("source")) != source:
+        raise LockError(f"{unit}: production method or locked product source differs from plan")
+    if check_file(data, proof.get("artifact")) != artifact:
+        raise LockError(f"{unit}: production proof is for a different output")
+    evidence = check_file(data, proof.get("evidence"))
+    if data["workflow"] == "style" and route == "product_composite":
+        _verify_still_composite(data, unit, evidence, artifact, proof)
+
+
+def check_approval(data, unit, record, expected_path=None):
+    """Check independent review and original-size evidence for the exact artifact."""
+    row = _unit(data, unit)
+    record = _dict(record, f"{unit}.approval")
+    reviewer = _text(record.get("reviewer"), f"{unit}.reviewer")
+    if reviewer.strip().casefold() == data["producer"].strip().casefold() or record.get("verdict") != "pass":
+        raise LockError(f"{unit}: independent passing review required")
+    artifact = check_file(data, record.get("artifact"))
+    if expected_path is not None and artifact != Path(expected_path).resolve():
+        raise LockError(f"{unit}: review is for a different output")
+    checks = _dict(record.get("checks"), f"{unit}.approval.checks")
+    if set(checks) != set(row["checks"]):
+        raise LockError(f"{unit}: incomplete or unexpected checks")
+    _check_production(data, unit, record, artifact)
+    for key, spec in row["checks"].items():
+        check = _dict(checks[key], f"{unit}.{key}")
+        result = check.get("result")
+        if result == "not_visible" and not spec["required_visible"]:
+            _text(check.get("reason"), f"{unit}.{key}.reason")
+        elif result != "pass":
+            raise LockError(f"{unit}.{key}: failed, unreadable or unverified")
+        check_file(data, check.get("evidence"))
+    return artifact
+
+
+def check_exports(data, mapping):
+    """Verify every delivered still, including all variants and derived panels."""
+    if set(mapping) != set(data["units"]):
+        raise LockError("formal export does not cover exactly the declared units")
+    exported = {}
+    for unit, paths in mapping.items():
+        row = _unit(data, unit)
+        approvals = _list(row.get("exports"), f"{unit}.exports", True)
+        expected = {Path(p).resolve() for p in paths}
+        if not expected or len(expected) != len(approvals):
+            raise LockError(f"{unit}: missing or mismatched export variants")
+        actual = {check_approval(data, unit, record) for record in approvals}
+        if actual != expected:
+            raise LockError(f"{unit}: export file differs from the reviewed file")
+        if row["route"] != "derived":
+            receipt = row.get("submission")
+            candidate = check_submission(data, unit, receipt)
+            if receipt["backend"] == "image25":
+                log = check_file(data, row.get("submission_record"))
+                recorded = _dict(json.loads(log.read_text(encoding="utf-8")), "image25 run manifest")
+                if (recorded.get("status") != "CANDIDATE_SAVED" or recorded.get("product_lock_unit") != unit
+                        or recorded.get("product_lock_submission") != receipt):
+                    raise LockError(f"{unit}: submission does not match its image25 run manifest")
+            for record in approvals:
+                if check_file(data, record.get("candidate")) != candidate:
+                    raise LockError(f"{unit}: export is not linked to the recorded candidate")
+        exported[unit] = actual
+    for unit, row in data["units"].items():
+        if row["route"] != "derived":
+            continue
+        sources = set().union(*(exported[parent] for parent in row["sources"]))
+        for record in row["exports"]:
+            parents = _list(record.get("parents"), f"{unit}.parents", True)
+            actual = {check_file(data, parent) for parent in parents}
+            if not actual <= sources or any(not (actual & exported[parent]) for parent in row["sources"]):
+                raise LockError(f"{unit}: derived export must use reviewed source panels")
+    return exported
+
+
+def _image(path):
+    try:
+        from PIL import Image
+    except ImportError as exc:
+        raise LockError("Pillow is required for verified still composition") from exc
+    with Image.open(path) as source:
+        return source.copy()
+
+
+def _composite(background, layer, foreground=None):
+    base = _image(background).convert("RGBA")
+    for path in [layer] + ([foreground] if foreground else []):
+        overlay = _image(path)
+        if (overlay.mode != "RGBA" or overlay.size != base.size or
+                overlay.getchannel("A").getextrema() != (0, 255)):
+            raise LockError("every layer must have the same canvas size and real RGBA transparency")
+        base.alpha_composite(overlay)
+    return base
+
+
+def _file_ref(path):
+    return {"path": str(path), "sha256": digest(path)}
+
+
+def compose_still(data, unit, output, evidence, foreground=None):
+    """Composite the approved product pixels over the recorded scene, without warping."""
+    row = _unit(data, unit)
+    if data["workflow"] != "style" or row["route"] != "product_composite":
+        raise LockError(f"{unit}: expected a Style product_composite route")
+    output, evidence = Path(output).resolve(), Path(evidence).resolve()
+    if output.exists() or evidence.exists() or output.suffix.lower() != ".png" or output == evidence:
+        raise LockError("composition requires new PNG and receipt output paths")
+    bg = check_submission(data, unit, row.get("submission"))
+    layer = check_file(data, data["assets"][row["source"]])
+    foreground = Path(foreground).resolve() if foreground else None
+    result = _composite(bg, layer, foreground)
+    with output.open("xb") as stream:
+        result.save(stream, "PNG")
+    receipt = {"schema": "uta-still-composite/v1", "unit": unit, "background": _file_ref(bg),
+               "layer": _file_ref(layer), "master": _file_ref(output)}
+    if foreground:
+        receipt["foreground"] = _file_ref(foreground)
+    with evidence.open("x", encoding="utf-8") as stream:
+        json.dump(receipt, stream, indent=2, ensure_ascii=False)
+    return output
+
+
+def _verify_still_composite(data, unit, evidence, artifact, proof):
+    row = _unit(data, unit)
+    receipt = _dict(json.loads(evidence.read_text(encoding="utf-8")), "composition receipt")
+    if receipt.get("schema") != "uta-still-composite/v1" or receipt.get("unit") != unit:
+        raise LockError(f"{unit}: wrong composition receipt")
+    master = check_file(data, receipt.get("master"))
+    bg = check_file(data, receipt.get("background"))
+    layer = check_file(data, receipt.get("layer"))
+    if (bg != check_submission(data, unit, row.get("submission")) or
+            layer != check_file(data, data["assets"][row["source"]])):
+        raise LockError(f"{unit}: composition used different inputs")
+    foreground = check_file(data, receipt["foreground"]) if "foreground" in receipt else None
+    result = _composite(bg, layer, foreground)
+    actual = _image(master).convert("RGBA")
+    if actual.size != result.size or actual.tobytes() != result.tobytes():
+        raise LockError(f"{unit}: approved master does not contain the recorded product composition")
+    if artifact != master and check_file(data, proof.get("master")) != master:
+        raise LockError(f"{unit}: export record must link to the verified composite master")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    compose = commands.add_parser("compose-still", help="build a same-camera still composition")
+    compose.add_argument("lock")
+    compose.add_argument("unit")
+    compose.add_argument("--output", required=True)
+    compose.add_argument("--evidence", required=True)
+    compose.add_argument("--foreground")
+    args = parser.parse_args(argv)
+    try:
+        data = load_lock(args.lock, workflow="style")
+        compose_still(data, args.unit, args.output, args.evidence, args.foreground)
+    except (ValueError, OSError) as exc:
+        print(f"Product lock blocked: {exc}", file=sys.stderr)
+        return 1
+    print("Composition saved. Independent review is still required.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

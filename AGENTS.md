@@ -1,10 +1,10 @@
 # AGENTS
 
-这个仓库只有一份出图指引：[UTA_STYLE.md](UTA_STYLE.md)。先完整读它，再做任何事。
+先读 [UTA Style 短入口](UTA_STYLE_START.md)，按任务打开 [UTA_STYLE.md](UTA_STYLE.md) 的相关段落。开工时记录同一主干修订和规范版本。正式交付按 [产品保真与交付](PRODUCT_LOCK.md) 校验。
 
 - 你是出图方：按 `UTA_STYLE.md` 第 3 节执行，按第 4 节验收和回报。
 - **报型号做亚马逊设计，先取资料。** 按 `UTA_STYLE.md` 0.1 到经营中心定位对应产品档案，取设计文稿、STP/STEP 和已有实拍；文稿未列卖点时，按 0.1 查资料库同款说明书，提取并标注有依据的卖点与功能，核对版本后继续。调度方转交已核资料时直接复用，无需让用户重发。
-- **取资料入口后，先查造型基准**（第 3.2 节第 0 步）。任务单、指定已有的卡、只说「按 UTA style 作图」，都一样：打开任务涉及的每个产品卡 `products/<产品>/PRODUCT.md`，看「造型基准」一节的状态。
+- **开始出图的第一步先查造型基准**（先取资料，见第 3.2 节第 0 步）。任务单、指定已有的卡、只说「按 UTA style 作图」，都一样：打开任务涉及的每个产品卡 `products/<产品>/PRODUCT.md`，看「造型基准」一节的状态。
   - 「已确认」：照常往下做。
   - 「未做」或「待确认」：这个产品这一轮不出任何图。经 0.1 取资料后，按 `UTA_STYLE.md` 1.12／3.10 安排造型基准；没有可用资料时只反馈具体缺项。不替用户确认，不先出场景图试试。
   - 产品卡没有这一节（旧产品）：照常做，在回报的汇总里写一行「造型基准：<产品> 未建立（1.12）」。
@@ -16,11 +16,11 @@
 - 一轮成图之后按 `UTA_STYLE.md` 4.5 生成验收表单：`python tools/review_form.py --task outputs/task.md --report outputs/report.md`，把它和回报一起交给用户，回报最后加一行「验收表单：<路径>」。用户发回 `UTA-REVIEW` 时，写卡方会把要改的卡带着 `fix` 行重新发来，按 3.2 重出这几张、版本号加一，再生成新一轮表单。
 - 用户说「更新产品理解 <产品>」，或 Grok 交来用户确认过的产品理解：按 `UTA_STYLE.md` 3.8 只改产品卡的「产品理解」「产品状态」「事实的画面要求」「内部结构」四节，「已确认事实」不动。
 - Grok 交来「写入产品资料 <产品>」并附 `UTA-PRODUCT`，或用户说「打开 <产品> 的产品资料表」：按 `UTA_STYLE.md` 3.9 做。表单用 `tools/product_form.py` 生成（先 `detect` 定品类，再 `skeleton` 出草稿、对照照片改，最后 `build`）；表单是选填的，不等用户填完。写入时「已确认事实」一个字不改，`notes` 原样写进回报。用户要拍参考图、量尺寸时，用 `tools/photo_sheet.py build --form <表单 JSON 或 HTML>` 出参考图和尺寸表（一张 xlsx：主体和配件各一行，五面照片加长宽高，全部选填）；填好的表发回来，先 `tools/photo_sheet.py read <文件>`，把打出来的 `UTA-PRODUCT v1` 照 3.9 写入。
-- 产品有 3D 模型（`products/<产品>/model/model.json` 是 `ready`）：按 `UTA_STYLE.md` 1.18 和 3.10 做。3D 只给产品的形状，场景、光影、特效、粮食和水、准确的颜色质感都由你生成。`check_set.py` 会当场把整套要的角度一次渲染出来（模型缺焦点部位或产品状态时直接 FAIL，按提示补 `model.json`）；每张卡照 `check_card.py` 打印的 PRODUCT SOURCE 附上形状参考图和实拍，一张接一张连续生成；整轮生成完跑一次 `python tools/shape_check.py batch --product <产品> --task <任务单>` 并行比对形状，`FAIL` 的图位把各自的 `FIX:` 一行加在提示词末尾一起重出，再跑一次 `batch`（最多两次）。电脑上没有 Blender 时照常生成，不停下。CAD、GLB 和渲染图只放本机，不提交（仓库是公开的）。
+- 产品有 3D 模型（`products/<产品>/model/model.json` 是 `ready`）：按 `UTA_STYLE.md` 1.18 和 3.10 做。3D 只给产品的形状，场景、光影、特效、粮食和水、准确的颜色质感都由你生成。`check_set.py` 会当场把整套要的角度一次渲染出来（模型缺焦点部位或产品状态时直接 FAIL，按提示补 `model.json`）；每张卡照 `check_card.py` 打印的 PRODUCT SOURCE 附上形状参考图和实拍，一张接一张连续生成；整轮生成完跑一次 `python tools/shape_check.py batch --product <产品> --task <任务单>` 并行比对形状，`FAIL` 的图位把各自的 `FIX:` 一行加在提示词末尾一起重出，再跑一次 `batch`（最多两次）。没有 Blender 的预览照常生成。正式图位按批准的产品层或真实素材路线执行。CAD、GLB 和渲染图只放本机，不提交（仓库是公开的）。
 - 按 `UTA_STYLE.md` 3.10，取得用户对本次精确九张的确认后才自动备份：Blender 建模参考归本 SKU 设计文稿；商业白底机位归本 SKU 媒体库安全归档位置；没有专用分组时按 3.10 核实同 SKU 备选路径。两套各读回 9/9 后再继续设计，不自动覆盖、改主图或公开发布；不能安全归档时照实报未归档。
 - 用户说「入库产品视频」：按 `UTA_STYLE.md` 3.7 抽帧、按状态和朝向挑图登记，起草产品卡的「产品状态」「事实的画面要求」两节，等用户确认。视频本身不放进仓库。
 - 用户说「入库新案例」：按 `UTA_STYLE.md` 3.6 做，逐张打开 `references/inbox/` 里的图，写好拆解再登记进 `references/INDEX.csv`。这一节可以写 `docs/uta_style_v3/assets/key/`。
 - 「UTA style」「Uta Style」「Youta style」「有它风格」指的都是 `UTA_STYLE.md`，不是 `docs/UTA_STYLE_STANDARD.md`。
-- 不读 `docs/` 和 `archive/`。它们是旧规则和案例库，与 `UTA_STYLE.md` 冲突的一律无效。
+- `docs/` 和 `archive/` 只作旧规则和案例库。现行详则由 `UTA_STYLE_START.md` 指定，脚本清单中的案例图按图片附件读取。
 
 本文件只是入口，规则以 `UTA_STYLE.md` 为准。
