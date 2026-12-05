@@ -9,7 +9,7 @@ file of every card under outputs/<product>/ by the names check_card.py prints,
 optionally reads the report (V1-V5 lines and the picture description), and
 writes one self-contained page outputs/<product>/review_vNN.html from
 grok/review_template.html. Images are embedded as JPEG previews (long edge
-1200 px, quality 80) so the page stays a few MB and opens in chat previews;
+1024 px, quality 80) so the page stays a few MB and opens in chat previews;
 each figure also links the original file by relative path. Pass --full to
 embed the originals as before, or --link to reference them by path only.
 
@@ -44,7 +44,7 @@ IMAGE_EXT = ("png", "jpg", "jpeg", "webp")
 MIME = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp"}
 FACT_ROW = re.compile(r"^\|\s*(F\d+)\s*\|\s*([^|]*)\|")
 KIND_LABEL = {"main": "主图", "sub": "副图", "panel": "A+ 小格"}
-PREVIEW_EDGE = 1200
+PREVIEW_EDGE = 1024
 PREVIEW_QUALITY = 80
 WARNINGS = []
 
