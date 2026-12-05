@@ -25,6 +25,7 @@
 ## 4. 场景：干净、留白、像用户自己拍的
 
 - **大面积留白。** 产品页每一屏只有一个主体和一句话，背景干净。[AirPods Pro](https://www.apple.com/airpods-pro/) → T02、T32
+- **近白棚拍和单动作。** MacBook Neo 首屏用指尖托起传达轻巧，操作屏切到俯拍，用触控动作突出功能。[ST09 参数与两张原始案例](../styles/ST09_white_studio.md)
 - **用户视角实拍。** Shot on iPhone 的照片都是手机现场拍的，不布光。[Apple 新闻稿](https://www.apple.com/newsroom/2017/01/behind-apples-new-campaign-one-night-on-iphone-7/) → T06
 - **宠物肖像。** 宠物照用高调黑白、全白背景，表情是唯一的焦点。[9to5Mac](https://9to5mac.com/2021/07/26/today-at-apple-pet-portraits-shot-on-iphone/) → T30
 

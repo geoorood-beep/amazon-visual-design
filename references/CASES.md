@@ -1,4 +1,4 @@
-案例摘要：A 级 36 张、B 级 68 张（C 级 60 张只留档，不列出）。
+案例摘要：A 级 36 张、B 级 70 张（C 级 60 张只留档，不列出）。
 
 由 `tools/check_index.py --digest` 从 `references/INDEX.csv` 生成，不要手改。路径和索引完全一致，写卡时照抄路径。
 每行：路径｜等级｜能学什么｜画面结构｜光型｜风格｜故事｜不能学。
@@ -15,6 +15,7 @@
 - `docs/uta_style_v3/assets/key/XHS_017.jpg`｜A｜emotion;expression;composition;light｜none｜low_sun｜ST06｜阳台上，卷发女人笑着给哈士奇梳毛，哈士奇闭眼仰头、舌头露出来，享受到眯眼｜户外阳台我方未确认；梳子是对方产品
 - `docs/uta_style_v3/assets/key/XHS_024.jpg`｜A｜composition;light;emotion｜converge｜side｜ST07｜布偶猫从圆舱口迈步走出来，抬头看镜头，一只前爪伸向前景；贴地低机位，产品在后面撑满画面｜猫砂盆外形和标题不学；索引旧备注说是感应出水首选参考，但 round10l 没有感应功能
 - `docs/uta_style_v3/assets/key/XHS_025.jpg`｜A｜composition;light;emotion;story｜converge｜low_sun｜ST07｜阳光客厅，金毛耳朵飞起来、眼睛瞪圆冲向画面右边的喂食器，粮正落进碗里；「一听到动静就冲过来」｜定时出粮是对方功能；我方不能暗示自动或感应
+- `docs/uta_style_v3/assets/key/APPLE_NEO_01_fingertip_hero.png`｜B｜composition;light;story｜scale｜side｜ST09｜指尖从下方托起正面打开的柑橘色笔记本，手提供承重和尺度线索，背景接近白色。｜Apple 文案、价格、产品外形与屏幕不转用；饮水机不照搬指尖托起的承重方式
 - `docs/uta_style_v3/assets/key/AP_001.jpg`｜B｜layout｜none｜-｜ST07｜无故事｜整页是充电器；商标、Qi2 认证、瓦数和分钟数都不搬；漂浮产品和发光芯片不适合我方
 - `docs/uta_style_v3/assets/key/AP_006.jpg`｜B｜layout;composition｜none｜side｜ST07｜出差前：行李箱敞开，充电器和线摆在叠好的衣服旁；男人伸手从桌上抓起充满电的手机｜35W、认证和质保卡不学；出行叙事暗示续航，我方未确认
 - `docs/uta_style_v3/assets/key/D_child_DPZV3S7T.jpg`｜B｜story;emotion;composition｜none｜side｜-｜孩子也能参与照顾宠物：小男孩踮脚拧按钮，开心大笑；产品在边柜上，情绪落在孩子脸上｜儿童须有成人在场或只作背景；按钮操作是对方功能
@@ -115,6 +116,7 @@
 - `references/anchors/round_S5_clean_sink.png`｜A｜light;composition;story｜converge｜side｜ST05｜我方圆款试样：双手在水槽里冲洗擦拭钢盆，猫在台面上盯着；用户认可光影和猫的视线｜产品外形有变形，不取产品；只取光、动作和猫的视线
 - `references/anchors/v06_S6_clean_sink.png`｜A｜light;composition;story｜converge;macro_proof｜side｜ST05｜清洗时刻：双手把水盘端到水槽龙头下冲，猫趴在台面边上凑近看同一个盘子；卖点（可拆可冲）就是画面正在发生的动作｜四叶草机身、控制台和水盘形状都不是我方产品
 - `references/anchors/v06_S7_filter_topdown.png`｜A｜composition;light;story｜converge｜side｜ST05｜换滤片时刻：正俯拍木桌，人手拿着旧滤片、新滤片，猫爪也伸向同一片；窗格硬光投下长影｜四叶草机身、滤片形状、1–2 weeks 数字都不能搬
+- `docs/uta_style_v3/assets/key/APPLE_NEO_02_trackpad_top.png`｜B｜composition;light;story｜macro_proof｜side｜ST09｜双手从画面下方进入，右手接触触控板，键盘与屏幕的实际使用状态清楚可见。｜Apple 键盘、界面、产品色和手部饰品不转用；实际操作和状态须由同 SKU 原件支撑
 - `docs/uta_style_v3/assets/key/AP_007.jpg`｜B｜layout;composition｜before_after｜side｜ST01｜桌面工作：人从插座里拉出伸缩线给手机充电，笔记本在背景里；「线不乱」用前后小图对比｜45W、15000 次拉伸等数字和品牌不学；整页暗场 3C
 - `docs/uta_style_v3/assets/key/D_sinkclean_DZCHN51D.jpg`｜B｜composition;light;story｜macro_proof｜side｜ST05｜窗边水槽：人站着把储粮桶举到龙头下冲，其他零件摊在台面上晾着；「能拆能冲」是正在发生的动作｜零件摊开暗示可拆，我方哪些零件可拆未确认；只学冲洗动作和窗光
 - `docs/uta_style_v3/assets/key/F_clean_vs_FJX69D2R.jpg`｜B｜layout;composition;light｜before_after｜side｜ST01｜清洗对比：左边暖光里一只手轻松把泵提起来，右边灰调里另一只手掀盖子水洒出来｜品牌字和 Others 对比图里的别家外观不学；我方哪些零件可拆未确认

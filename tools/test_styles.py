@@ -42,6 +42,25 @@ class StylePoolTest(unittest.TestCase):
         self.assertEqual(len(cases), 2)
         self.assertIn("暖阳生活风", open(os.path.join(ROOT, "UTA_STYLE.md"), encoding="utf-8").read())
 
+    def test_white_studio_uses_softbox_instead_of_hard_window_prompt(self):
+        pools = check_set.load_pools(ROOT)
+        pools["style_row"] = pools["styles"]["ST09"]
+        for scene in ("SC13", "SC14", "SC03"):
+            with self.subTest(scene=scene):
+                card = check_set.Card("cards/round10l/S1_white_demo.md", [
+                    "card_version: 2", "slot: S1", f"scene_id: {scene}",
+                    "scene: a product on a flat surface", "light: soft light from the left",
+                    "light_setup: side",
+                ])
+                compiled = "\n".join(check_set.compile_card(card, pools))
+                if scene == "SC03":
+                    self.assertIn("hard side light from one window", compiled)
+                    self.assertNotIn("High-key minimal studio", compiled)
+                else:
+                    self.assertIn("large diffused studio source", compiled)
+                    self.assertIn("High-key minimal studio", compiled)
+                    self.assertNotIn("hard side light from one window", compiled)
+
 
 if __name__ == "__main__":
     unittest.main()

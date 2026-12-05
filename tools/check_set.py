@@ -107,6 +107,12 @@ LIGHT_TEXT = {
     "low_sun": "Light setup: low warm sun through a window, long directional shadows across the floor, natural colours, not orange overall.",
     "night_lamp": "Light setup: night, one warm indoor lamp on one side, the rest of the room falls dark, the product is lit only by that lamp and neither the product nor the water window glows.",
 }
+WHITE_STUDIO_SCENES = {"SC13", "SC14"}
+WHITE_STUDIO_LIGHT = {
+    "side": "Light setup: one large diffused studio source from the side, a broad defined highlight on the product, gentle falloff and a soft directional shadow.",
+    "side_back": "Light setup: one large diffused studio source from the side and slightly behind, controlled rim highlights, the working surface and hand contact clearly visible.",
+    "back": "Light setup: diffused studio light from behind with soft front bounce, visible product contours and transparent details without a silhouette, bloom or glare.",
+}
 REF_ONLY_TEXT = ("Use the product reference image only for shape, parts, proportions "
                  "and finish; do not copy its camera angle or framing.")
 FRONTISH = {"front", "front_left", "front_right"}
@@ -724,13 +730,15 @@ def check_scene_words(card, errs):
 
 
 def effective_style(card, pools):
-    """Share ST02's card scope between light validation and prompt emission."""
+    """Use the same card-level style for validation and prompt emission."""
     style = (pools or {}).get("style_row")
     scope = card.f("style_scope", "neutral")
     if scope not in ("neutral", "lifestyle"):
         return None, "style_scope 只能写 lifestyle 或 neutral"
     if scope == "lifestyle" and (not style or style["id"] != "ST02"):
         return None, "style_scope: lifestyle 只配任务头部 style: ST02"
+    if style and style["id"] == "ST09" and card.f("scene_id").strip() not in WHITE_STUDIO_SCENES:
+        return None, None
     if not style or style["id"] != "ST02":
         return style, None
     if scope != "lifestyle":
@@ -1669,7 +1677,8 @@ def compile_card(card, pools=None):
                                 "described here and keep every part identical." % VIEW_LABEL[ref["view"]])
                 val = join_sentence(val, " ".join(bits))
             elif key == "light":
-                val = join_sentence(val, LIGHT_TEXT[card.f("light_setup")])
+                directions = WHITE_STUDIO_LIGHT if card.f("scene_id").strip() in WHITE_STUDIO_SCENES else LIGHT_TEXT
+                val = join_sentence(val, directions[card.f("light_setup")])
             elif key == "scene":
                 if not card.is_none("foreground"):
                     val = join_sentence(val, "Foreground: %s, soft and out of focus, framing the subject." % card.f("foreground"))

@@ -11,3 +11,5 @@ SC09,餐边柜旁,a dining area beside a sideboard,sideboard;dining,side;low_sun
 SC10,浴室,a bathroom floor on a bath mat near the tub,bathroom,side;side_back,清洁,马桶入画
 SC11,走廊,a hallway with a runner rug and a framed picture,hallway,side;back,安静;可视,楼梯台阶挡住产品
 SC12,夜晚客厅地毯,a living-room rug in the evening with one floor lamp on,living-room rug;evening,night_lamp,安静;多宠,电视亮着
+SC13,无缝近白棚拍场,a seamless near-white studio sweep with a barely visible base plane and a soft grounded contact shadow,seamless studio;white studio;studio sweep;white sweep,side;side_back;back,开场;材质;参数,墙地交界；家居道具；产品无承重悬浮
+SC14,白色哑光演示台,a matte white demonstration tabletop in a seamless studio with room to show hand movement,white studio tabletop;white demonstration tabletop;matte white tabletop,side;side_back;back,清洁;可视;材质;参数,木纹或玻璃台面；无关道具；遮住手与真实部件的接触位置
