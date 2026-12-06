@@ -1,6 +1,6 @@
 # UTA Style
 
-版本 3.67（2026-12-06）。[本轮先读短入口](UTA_STYLE_START.md)，按任务读取本文件的对应详则。写任务、出图和验收沿用同一规范版本。
+版本 3.68（2026-12-06）。[本轮先读短入口](UTA_STYLE_START.md)，按任务读取本文件的对应详则。写任务、出图和验收沿用同一规范版本。
 
 「UTA style」「Uta Style」「Youta style」「有它风格」指的都是本文件。它与 `docs/`、`archive/` 里的任何旧文字冲突时，以本文件为准；那两个目录出图时不读。
 
@@ -1228,7 +1228,7 @@ card_version: 2
 ```
 
 - `UTA-TASK v2` 这一行必须有，前面最多一句给 Codex 的话。旧任务单 `UTA-TASK v1` 仍能校验，但只给整套警告，不做 2.6 的硬检查。
-- 正式任务在头部写 `product_lock: formal` 和 `rules_version: 3.67`。交执行方时带同一批准产品基准，高风险整场按[同场构图](PRODUCT_LOCK.md#新场景的尺度预检)记录计划和成品量测。旧任务单、样卡和创意预览按原来格式继续校验。
+- 正式任务在头部写 `product_lock: formal` 和 `rules_version: 3.68`。参考生图带同一批准产品基准和[构图预检](PRODUCT_LOCK.md#逐图逐镜构图预检)字段，高风险整场补同场计划和成品量测。旧任务单、样卡和创意预览按原来格式继续校验。
 - `style:` 写风格池的编号，整套一个，`full` 和 `patch` 都要写。选 ST02 时，随需要在对应的生活图位保留 `style_scope: lifestyle`；没标的图保持中性，不继承 ST02。
 - `impact:` 写冲击力 `calm`、`balanced` 或 `bold`（1.17），不写时是 `balanced`。
 - `accent:` 写科技特效的点缀色（英文颜色名或色值，比如 `soft blue`、`#3A7BFF`），整套一个，不写时是 `soft blue`（1.16）。

@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from product_lock import (LockError, RULES_VERSION, SCHEMA, check_exports, check_inputs,
+from product_lock import (LockError, SCHEMA, check_exports, check_inputs,
                           check_submission, compose_still, digest, load_lock)
 
 
@@ -24,7 +24,7 @@ class ProductLockTest(unittest.TestCase):
         camera = self.make_file("geometry.png", "geometry")
         label = self.make_file("detail.png", "label reference")
         self.plan = {
-            "schema": SCHEMA, "workflow": "style", "rules_version": RULES_VERSION["style"],
+            "schema": SCHEMA, "workflow": "style", "rules_version": "3.67",
             "sku": "sample", "product_key": "sample", "configuration": "retail", "baseline_version": "b1",
             "baseline_approved_by": "approver", "producer": "maker",
             "assets": {

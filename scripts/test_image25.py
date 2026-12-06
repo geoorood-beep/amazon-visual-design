@@ -119,7 +119,7 @@ class ClientTests(unittest.TestCase):
             self.assertEqual(blocked['status'], 'BLOCKED')
             self.assertNotIn('product_lock_submission', blocked)
 
-    def test_current_formal_edit_blocks_scene_before_authentication_or_request(self):
+    def test_current_formal_edit_checks_composition_before_authentication_or_request(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             prompt = root / 'prompt.txt'
@@ -163,7 +163,21 @@ class ClientTests(unittest.TestCase):
                     m.main()
                 with patch.object(sys, 'argv', task_args), \
                      patch('scene_geometry.validate_plan', return_value={'mode': 'controlled_render'}), \
+                     patch('composition_preflight.validate_composition'), \
                      self.assertRaisesRegex(ValueError, 'verified controlled render'):
+                    m.main()
+                task.write_text(task.read_text(encoding='utf-8').replace('pet: golden retriever\n', ''), encoding='utf-8')
+                with patch.object(sys, 'argv', task_args), self.assertRaisesRegex(ValueError, 'composition'):
+                    m.main()
+                lock['units']['S1']['composition'] = {
+                    'dimensions_mm': [300, 200, 100], 'dimensions_ref': 'geometry',
+                    'support': 'studio table', 'anchors': [], 'frame': [1008, 1024], 'crop': [0, 0, 1008, 1024],
+                    'camera': {'projection': 'perspective', 'world_position_mm': [0, -600, 300],
+                               'world_forward': [0, 1, 0], 'horizontal_fov_degrees': 50, 'lens_shift': [0, 0]},
+                    'parts': {}, 'no_parts_reason': 'single-piece fixture with no separate components',
+                }
+                lock_path.write_text(json.dumps(lock), encoding='utf-8')
+                with patch.object(sys, 'argv', task_args), self.assertRaisesRegex(ValueError, '--size'):
                     m.main()
                 credential.assert_not_called()
                 request.assert_not_called()

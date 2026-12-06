@@ -106,7 +106,7 @@ def main():
         if name == 'edit':
             p.add_argument('--image', action='append', required=True)
             p.add_argument('--product-lock', type=Path, help='正式任务的产品锁定清单 JSON')
-            p.add_argument('--task', type=Path, help='3.67 正式任务的原始 UTA-TASK v2 任务单')
+            p.add_argument('--task', type=Path, help='正式任务的原始 UTA-TASK v2 任务单')
             p.add_argument('--unit', help='锁定清单中的图位 ID，与 --product-lock 同用')
     args = parser.parse_args()
     if args.command == 'configure':
@@ -151,14 +151,18 @@ def main():
         if args.product_lock:
             sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
             from check_set import lock_for_execution
+            from composition_preflight import composition_required
             from product_lock import check_inputs, check_submission
             from scene_geometry import validate_image_route
 
             lock = lock_for_execution(args.product_lock, args.task, args.unit)
             validate_image_route(lock.get('_style_scene_plans', {}).get(args.unit), 'reference_probe')
             approved_inputs = check_inputs(lock, args.unit, args.image)
-            if lock['units'][args.unit]['route'] not in ('reference', 'product_composite'):
+            unit = lock['units'][args.unit]
+            if unit['route'] not in ('reference', 'product_composite'):
                 raise ValueError('此图位需要使用实拍素材或排版合成，不能提交生图')
+            if composition_required(lock, args.unit) and unit['composition']['frame'] != list(expected):
+                raise ValueError('本次 --size 必须与图位构图的原生尺寸一致')
         body, content_type, sources = multipart(fields, args.image)
         if lock is not None:
             approved_bytes = [(str(ref['path']), ref['sha256']) for ref in approved_inputs]

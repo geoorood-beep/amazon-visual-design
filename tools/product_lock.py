@@ -7,8 +7,9 @@ import sys
 from pathlib import Path
 
 SCHEMA = "uta-product-lock/v1"
-RULES_VERSION = {"style": "3.67", "video": "1.25"}
-STYLE_RULE_VERSIONS = (RULES_VERSION["style"], "3.66")
+RULES_VERSION = {"style": "3.68", "video": "1.25"}
+STYLE_GEOMETRY_VERSIONS = (RULES_VERSION["style"], "3.67")
+STYLE_RULE_VERSIONS = (*STYLE_GEOMETRY_VERSIONS, "3.66")
 PRODUCT_ROLES = {"geometry", "detail", "state", "product_layer", "capture"}
 ALL_ROLES = PRODUCT_ROLES | {"style", "scene"}
 REFERENCE_ROLES = {"geometry", "detail", "state", "capture"}
@@ -260,7 +261,7 @@ def _unit(data, name):
 
 def style_scene_plan(data, name):
     """Check the plan for a current formal generated scene, when required."""
-    if data["workflow"] != "style" or data["rules_version"] != RULES_VERSION["style"]:
+    if data["workflow"] != "style" or data["rules_version"] not in STYLE_GEOMETRY_VERSIONS:
         return None
     unit = _unit(data, name)
     if unit["route"] != "reference":
@@ -275,6 +276,13 @@ def style_scene_plan(data, name):
             validate_image_route(plan, "controlled_render")
     except GeometryError as exc:
         raise LockError(str(exc)) from exc
+    if data["rules_version"] == RULES_VERSION["style"]:
+        from composition_preflight import CompositionError, validate_composition
+
+        try:
+            validate_composition(data, name, plan)
+        except CompositionError as exc:
+            raise LockError(str(exc)) from exc
     return plan
 
 

@@ -1,6 +1,6 @@
 # 两套流程共用的产品保真规范
 
-UTA Style 3.67 和 UTA Video 共用产品基准。图片的画幅、光影、版式和尺寸照 UTA Style。视频的创意、分镜确认、运动、声音和跨镜审核照 UTA Video。正式成品经过各仓库对应的验收入口。
+UTA Style 3.68 和 UTA Video 共用产品基准。图片的画幅、光影、版式和尺寸照 UTA Style。视频的创意、分镜确认、运动、声音和跨镜审核照 UTA Video。正式成品经过各仓库对应的验收入口。
 
 ## 一款一份批准基准
 
@@ -23,6 +23,19 @@ UTA Style 3.67 和 UTA Video 共用产品基准。图片的画幅、光影、版
 Style 原始任务单用 v2。写准确 `sku:`，如已指定配置和批准版本可同时填 `configuration:` 和 `baseline_version:`。库内图位的 `refs.product` 写 `product-library:<SKU>/<资产 ID>`，例如 `product-library:PW002-S/V02`。编译与执行绑定清单指纹。正式 `lock.json` 使用查询输出的 `library`、`configuration`、`baseline_version`，登记实际原件的 ID、版本、路径和 SHA-256。新制作的商用产品层或单独批准的商用实拍沿用 `source_assets` 关联基准。
 
 V03/V04 的任务机位写 `slight_down`。V06 写 `front`、`top_down` 并按原件读面板朝向。V08 和 V09 的产品朝向写 `side_three_quarter`，V08 的机位写 `low_angle`。侧 45° 平视的 V07 已停用，须等到同机位确认原件才可调用。外形用 `assembled` 且图位展示了另一运行状态时，在图位填写 `structure_state: "assembled"` 并在有序参考中加入对应 `state` 的实拍依据。缺资料或状态证据时退回该图位。
+
+## 逐图逐镜构图预检
+
+每次重画带产品的图位或静帧，先填锁单中的 `units.<编号>.composition`。从锁定的同款配置复用尺寸和部件参考。每张重算空间、机位、遮挡和展示裁切。
+
+| 字段 | 开画前登记 |
+| --- | --- |
+| `dimensions_mm`、`dimensions_ref` | 整机左右、前后、高的毫米数，尺寸依据用本镜已附的几何或细节资产键。库里有整机规格时与批准值逐项核对。 |
+| `support`、`anchors` | 承托面或受力接触，以及人、宠物或道具的站位和体量。每个基准记录 `name`、`position_mm`、`dimensions_mm`、`source`。场景至少登记一个。普通棚拍无场景基准可填空数组。 |
+| `camera`、`frame`、`crop` | 摄影机类型 `projection`（`perspective` 或 `orthographic`）、同一场景世界坐标 `world_position_mm`、单位朝向向量 `world_forward`、水平视角 `horizontal_fov_degrees` 或正交横幅毫米数 `horizontal_span_mm`，以及 `lens_shift`。`frame` 填原生宽高，`crop` 填原生像素的左上右下。 |
+| `parts` | 每个关键部件登记产品轴向包络 `dimensions_mm`、实际附件 `reference_ids` 和 `visibility`。需看到或看清分别用 `visible`、`readable`，配 `min_size_px`，按实际显示和细节要求定宽、高。正常遮挡用 `occluded`，写 `reason`。确无独立关键部件时登记 `no_parts_reason`。 |
+
+先算出图中人宠与产品所在的深度、整机占幅、零件相对大小和遮挡。参照与产品在不同深度时按各自投影计算。改变机位、构图、站位或裁切时更新本镜记录。控制渲染的 `render-evidence.json` 给出实际机位与部件包络。首张和正式画面核对原生裁切、光影、接触、相对位置及轮廓。部件要求可读时，在实际成图核对按键、丝印和状态，遮罩像素用于生成前筛机位。失败镜按当前已核对构图整镜重做。
 
 ## 新场景的尺度预检
 
@@ -53,7 +66,7 @@ V03/V04 的任务机位写 `slight_down`。V06 写 `front`、`top_down` 并按�
 
 ### UTA Style 正式入口
 
-任务头写 `product_lock: formal` 和 `rules_version: 3.67`。检查、生成和验收都用同一份原始任务和清单。已锁的 3.66 任务可继续按原版本完成。
+任务头写 `product_lock: formal` 和 `rules_version: 3.68`。检查、生成和验收都用同一份原始任务和清单。已锁的 3.66 任务可继续按原版本完成。
 
 ```bash
 python3 tools/check_set.py --task outputs/task.md --product-lock lock.json --emit outputs/task_v1.md

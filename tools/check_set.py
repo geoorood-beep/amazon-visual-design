@@ -28,7 +28,8 @@ import os
 import re
 import sys
 
-from product_lock import LockError, RULES_VERSION, STYLE_RULE_VERSIONS, load_lock, style_scene_plan
+from product_lock import (LockError, RULES_VERSION, STYLE_GEOMETRY_VERSIONS, STYLE_RULE_VERSIONS,
+                          load_lock, style_scene_plan)
 from usage_model import load_usage, requirement
 import style_product
 
@@ -1886,7 +1887,7 @@ def formal_product_lock(version, header, cards, lock_path=None, *, execution_uni
     rules_version = header.get("rules_version")
     if rules_version not in STYLE_RULE_VERSIONS:
         raise TaskError("正式任务头必须写 rules_version: %s" % PRODUCT_LOCK_VERSION)
-    if rules_version == PRODUCT_LOCK_VERSION and mode != "formal":
+    if rules_version in STYLE_GEOMETRY_VERSIONS and mode != "formal":
         raise TaskError("正式任务头必须写 product_lock: formal")
 
     try:
@@ -1948,7 +1949,7 @@ def lock_for_execution(lock_path, task_path, unit):
         except TaskError as exc:
             raise LockError(str(exc)) from exc
     lock = load_lock(lock_path, workflow="style")
-    if lock["rules_version"] == PRODUCT_LOCK_VERSION:
+    if lock["rules_version"] in STYLE_GEOMETRY_VERSIONS:
         raise LockError("正式出图需通过 --task 提供原始 UTA-TASK v2 任务单")
     return lock
 

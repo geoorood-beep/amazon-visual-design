@@ -53,11 +53,12 @@ class FormalStillDeliveryTest(unittest.TestCase):
     def file_ref(path):
         return {"path": str(path), "sha256": product_lock.digest(path)}
 
-    def write_lock(self):
+    def write_lock(self, rules_version=None, composition=True):
         product = {"sku": "SAMPLE-01", "configuration": "retail", "baseline_version": "b1"}
         view = {"view": "front", "camera": "eye_level", "state": "assembled"}
         lock = {
-            "schema": product_lock.SCHEMA, "workflow": "style", "rules_version": product_lock.RULES_VERSION["style"],
+            "schema": product_lock.SCHEMA, "workflow": "style",
+            "rules_version": rules_version or product_lock.RULES_VERSION["style"],
             **product, "product_key": "sample", "baseline_approved_by": "approver", "producer": "maker",
             "assets": {"geometry": {**product, **view, **self.file_ref(self.geometry),
                                     "id": "geometry", "version": "v1", "role": "geometry"}},
@@ -74,6 +75,14 @@ class FormalStillDeliveryTest(unittest.TestCase):
                             for path in (self.desktop, self.mobile)],
             }},
         }
+        if composition:
+            lock["units"]["P1"]["composition"] = {
+                "dimensions_mm": [300, 200, 100], "dimensions_ref": "geometry",
+                "support": "studio table", "anchors": [], "frame": [256, 256], "crop": [0, 0, 256, 256],
+                "camera": {"projection": "perspective", "world_position_mm": [0, -600, 300],
+                           "world_forward": [0, 1, 0], "horizontal_fov_degrees": 50, "lens_shift": [0, 0]},
+                "parts": {}, "no_parts_reason": "single-piece fixture with no separate components",
+            }
         self.lock_path.write_text(json.dumps(lock), encoding="utf-8")
 
     def build(self, lock=True):
@@ -109,10 +118,25 @@ class FormalStillDeliveryTest(unittest.TestCase):
             self.build(lock=False)
         self.assertFalse(self.delivery.exists())
 
-    def test_formal_scene_requires_controlled_receipt_for_exact_candidate(self):
-        self.write_lock()
-        task = self.task_path.read_text(encoding="utf-8").replace(
-            "product_state: assembled", "product_state: assembled\nhuman_action: fills the bowl")
+    def test_current_formal_reference_requires_composition_for_studio(self):
+        self.write_lock(composition=False)
+        with self.assertRaisesRegex(check_set.TaskError, "composition"):
+            self.build()
+        self.assertFalse(self.delivery.exists())
+        args = ["render", "--task", str(self.task_path), "--lock", str(self.lock_path),
+                "--unit", "P1", "--out", str(self.root / "render"), "--verified-by", "worker"]
+        error = io.StringIO()
+        with patch("scene_geometry._run_worker") as blender:
+            with contextlib.redirect_stderr(error), self.assertRaises(SystemExit):
+                scene_geometry.main(args)
+            blender.assert_not_called()
+        self.assertIn("composition", error.getvalue())
+
+    def test_pinned_367_scene_still_requires_controlled_receipt_for_exact_candidate(self):
+        self.write_lock(rules_version="3.67", composition=False)
+        task = self.task_path.read_text(encoding="utf-8")
+        task = task.replace(f"rules_version: {product_lock.RULES_VERSION['style']}", "rules_version: 3.67")
+        task = task.replace("product_state: assembled", "product_state: assembled\nhuman_action: fills the bowl")
         self.task_path.write_text(task, encoding="utf-8")
         render_args = ["render", "--lock", str(self.lock_path), "--unit", "P1", "--out", str(self.root / "render"),
                        "--verified-by", "worker"]

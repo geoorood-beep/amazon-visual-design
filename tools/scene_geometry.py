@@ -10,6 +10,10 @@ import shutil
 import subprocess
 import sys
 
+from composition_preflight import (
+    CompositionError, composition_fingerprint, composition_required, validate_rendered_composition,
+)
+
 PLAN_SCHEMA = "uta-scene-plan/v1"
 RESULT_SCHEMA = "uta-scene-result/v1"
 RENDER_SCHEMA = "uta-blender-scene/v1"
@@ -173,6 +177,10 @@ def validate_plan(data, unit_id, required=False):
         _check_worker(plan, projection, where, "plan")
         _require(_measure_masks(projection, where, frame) == plan["targets"],
                  f"{unit_id}: scene target bounds differ from planned geometry masks")
+        try:
+            validate_rendered_composition(data, unit_id, plan, projection)
+        except CompositionError as exc:
+            raise GeometryError(str(exc)) from exc
         expected_inputs = _ordered_inputs(data, unit_id)
         _require(plan.get("inputs") == expected_inputs,
                  f"{unit_id}: scene sources differ from the approved image order or bytes")
@@ -255,6 +263,9 @@ def validate_preflight(data, unit_id, plan, ref, required=False):
                 "baseline_version": plan["baseline_version"], "mode": CONTROLLED,
                 "plan_sha256": data["units"][unit_id]["scene_geometry"]["plan"]["sha256"],
                 "inputs": [{"path": row["path"], "sha256": row["sha256"]} for row in plan["inputs"]]}
+    fingerprint = composition_fingerprint(data, unit_id)
+    if fingerprint is not None:
+        expected["composition_sha256"] = fingerprint
     _require(all(record.get(key) == value for key, value in expected.items()),
              f"{unit_id}: static preflight does not match this shot, plan or actual inputs")
     return record
@@ -294,6 +305,10 @@ def validate_result(data, unit_id, artifact, required=False):
              and tuple(int.from_bytes(header[i:i + 4], "big") for i in (16, 20)) == frame,
              f"{unit_id}: final PNG dimensions differ from the render frame")
     measured = _measure_masks(record, where, frame)
+    try:
+        validate_rendered_composition(data, unit_id, {**plan, "targets": measured}, record)
+    except CompositionError as exc:
+        raise GeometryError(str(exc)) from exc
     targets = plan["targets"]
     _require(set(measured) == set(targets) and measured["product"] is not None, "missing render masks")
     wanted, actual = targets["product"], measured["product"]
@@ -434,8 +449,10 @@ def _prepare(args):
 
 def _render(args):
     data, unit = _unit_args(args)
-    if data["workflow"] == "style" and data.get("rules_version") == "3.67":
-        _require(args.task is not None, "Style 3.67 controlled output requires the original --task")
+    if data["workflow"] == "style" and (
+        data.get("rules_version") == "3.67" or composition_required(data, args.unit)
+    ):
+        _require(args.task is not None, "Style controlled output requires the original --task")
         try:
             from check_set import lock_for_execution
             data = lock_for_execution(args.lock, args.task, args.unit)
@@ -485,7 +502,7 @@ def main(argv=None):
             sub.add_argument("--source", action="append", default=[], help="local CAD or other source as ID=PATH")
         else:
             sub.add_argument("--preflight", type=Path)
-            sub.add_argument("--task", type=Path, help="original UTA Style 3.67 formal task")
+            sub.add_argument("--task", type=Path, help="original UTA Style formal task")
             sub.add_argument("--verified-by", required=True)
             sub.add_argument("--samples", type=int)
     args = parser.parse_args(argv)

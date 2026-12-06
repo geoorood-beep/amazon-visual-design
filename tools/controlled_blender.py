@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import math
 import re
 import shutil
 import sys
@@ -187,7 +188,7 @@ def configure(scene, camera, args, view_layer):
     bpy.context.view_layer.update()
 
 
-def dimensions(objects, depgraph, datum, unit_m):
+def dimensions(objects, depgraph, datum, unit_m, *, allow_flat=False):
     # A scaled datum would accidentally redefine the physical metric.
     inverse = datum.matrix_world.to_quaternion().to_matrix().inverted().to_4x4() if datum else Matrix.Identity(4)
     if datum:
@@ -212,9 +213,31 @@ def dimensions(objects, depgraph, datum, unit_m):
         finally:
             evaluated.to_mesh_clear()
     result = (high - low) * unit_m * 1000
-    if not np.isfinite(result).all() or not np.all(result > 0):
-        raise ValueError("The declared product geometry has no finite three-dimensional bounds")
+    if not np.isfinite(result).all() or np.any(result < 0) or (not allow_flat and np.any(result == 0)):
+        raise ValueError("The declared geometry does not have finite bounds for the requested dimensions")
     return result.round(6).tolist()
+
+
+def camera_pose(camera, frame, unit_m):
+    millimeters = unit_m * 1000
+    rotation = camera.matrix_world.to_quaternion()
+    forward = (rotation @ Vector((0, 0, -1))).normalized()
+    data = camera.data
+    is_perspective = data.type == "PERSP"
+    bounds_x = [point.x for point in frame]
+    left, right = min(bounds_x), max(bounds_x)
+    result = {
+        "projection": "perspective" if is_perspective else "orthographic",
+        "world_position_mm": [round(value * millimeters, 6) for value in camera.matrix_world.translation],
+        "world_forward": [round(value, 9) for value in forward],
+        "lens_shift": [round(value, 9) for value in (data.shift_x, data.shift_y)],
+    }
+    if is_perspective:
+        depth = -frame[0].z
+        result["horizontal_fov_degrees"] = round(math.degrees(math.atan2(right, depth) - math.atan2(left, depth)), 6)
+    else:
+        result["horizontal_span_mm"] = round((right - left) * millimeters, 6)
+    return result
 
 
 def first_hit(scene, depsgraph, origin, direction, max_distance, renderable):
@@ -230,16 +253,14 @@ def first_hit(scene, depsgraph, origin, direction, max_distance, renderable):
     return None
 
 
-def measure(scene, camera, depgraph, width, height, groups, renderable):
-    evaluated = camera.evaluated_get(depgraph)
-    frame = evaluated.data.view_frame(scene=scene)
+def measure(scene, camera, frame, depgraph, width, height, groups, renderable):
     min_x, max_x = min(point.x for point in frame), max(point.x for point in frame)
     min_y, max_y = min(point.y for point in frame), max(point.y for point in frame)
     local_z = sum(point.z for point in frame) / len(frame)
-    location = evaluated.matrix_world.translation
-    rotation = evaluated.matrix_world.to_quaternion()
-    near, far = evaluated.data.clip_start, evaluated.data.clip_end
-    perspective = evaluated.data.type == "PERSP"
+    location = camera.matrix_world.translation
+    rotation = camera.matrix_world.to_quaternion()
+    near, far = camera.data.clip_start, camera.data.clip_end
+    perspective = camera.data.type == "PERSP"
     straight = rotation @ Vector((0, 0, -1))
     x_values = [min_x + (x + .5) * (max_x - min_x) / width for x in range(width)]
     y_values = [max_y - (y + .5) * (max_y - min_y) / height for y in range(height)]
@@ -312,14 +333,23 @@ def main():
     height = scene.render.resolution_y * percent // 100
     if not width or not height:
         raise ValueError("The saved render resolution is empty")
-    size = dimensions(product_objects, depgraph, datum, scene.unit_settings.scale_length)
+    unit_m = scene.unit_settings.scale_length
+    if datum:
+        datum = datum.evaluated_get(depgraph)
+    size = dimensions(product_objects, depgraph, datum, unit_m)
+    part_sizes = {
+        group: dimensions({name: scene.objects[name] for name in names}, depgraph, datum, unit_m, allow_flat=True)
+        for group, names in groups.items() if group != "product"
+    }
+    measured_camera = camera.evaluated_get(depgraph)
+    frustum = measured_camera.data.view_frame(scene=scene)
     out = args.out.expanduser().resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
     if out.exists():
         raise ValueError(f"Output directory already exists: {out}")
     staging = Path(tempfile.mkdtemp(prefix=f".{out.name}-", dir=out.parent))
     try:
-        masks = measure(scene, camera, depgraph, width, height, groups, renderable)
+        masks = measure(scene, measured_camera, frustum, depgraph, width, height, groups, renderable)
         if not any(masks["product"]):
             raise ValueError("No member of the declared product is visible to the selected camera")
         evidence = {
@@ -327,8 +357,10 @@ def main():
             "phase": args.phase,
             "scene_sha256": original_digest,
             "camera": camera.name,
+            "camera_pose": camera_pose(measured_camera, frustum, unit_m),
             "frame": [width, height],
             "product_dimensions_mm": size,
+            "part_dimensions_mm": part_sizes,
             "masks": write_masks(staging, masks, width, height),
             "artifact": render_still(scene, staging, width, height) if args.phase == "render" else None,
             "product_objects": sorted(product_objects),
