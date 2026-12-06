@@ -7,8 +7,8 @@ import sys
 from pathlib import Path
 
 SCHEMA = "uta-product-lock/v1"
-RULES_VERSION = {"style": "3.68", "video": "1.25"}
-STYLE_GEOMETRY_VERSIONS = (RULES_VERSION["style"], "3.67")
+RULES_VERSION = {"style": "3.69", "video": "1.25"}
+STYLE_GEOMETRY_VERSIONS = (RULES_VERSION["style"], "3.68", "3.67")
 STYLE_RULE_VERSIONS = (*STYLE_GEOMETRY_VERSIONS, "3.66")
 PRODUCT_ROLES = {"geometry", "detail", "state", "product_layer", "capture"}
 ALL_ROLES = PRODUCT_ROLES | {"style", "scene"}
@@ -273,10 +273,10 @@ def style_scene_plan(data, name):
     try:
         plan = validate_plan(data, name, required=required)
         if plan is not None:
-            validate_image_route(plan, "controlled_render")
+            validate_image_route(plan, "projected_codex" if data["rules_version"] == RULES_VERSION["style"] and plan["mode"] == "projected_codex" else "controlled_render")
     except GeometryError as exc:
         raise LockError(str(exc)) from exc
-    if data["rules_version"] == RULES_VERSION["style"]:
+    if data["rules_version"] in {RULES_VERSION["style"], "3.68"}:
         from composition_preflight import CompositionError, validate_composition
 
         try:
@@ -310,15 +310,17 @@ def check_inputs(data, unit, paths, *, extra_inputs=()):
     return rows
 
 
-def check_submission(data, unit, receipt, *, extra_inputs=()):
+def check_submission(data, unit, receipt, *, extra_inputs=(), allow_pending_projection_review=False):
     receipt = _dict(receipt, f"{unit}.submission")
     backend = receipt.get("backend")
     if backend not in BACKENDS:
         raise LockError(f"{unit}: unknown submission backend")
     row = _unit(data, unit)
     scene_plan = style_scene_plan(data, unit)
-    if scene_plan is not None and backend != "verified_runner":
-        raise LockError(f"{unit}: controlled scene needs a verified_runner receipt")
+    if scene_plan is not None:
+        allowed = {"image25", "verified_ui"} if scene_plan["mode"] == "projected_codex" else {"verified_runner"}
+        if backend not in allowed:
+            raise LockError(f"{unit}: controlled scene needs a verified_runner receipt" if scene_plan["mode"] != "projected_codex" else f"{unit}: projected scene needs an image generator receipt")
     _text(receipt.get("id"), f"{unit}.submission.id")
     if backend in {"verified_ui", "verified_runner"}:
         _text(receipt.get("verified_by"), f"{unit}.submission.verified_by")
@@ -326,7 +328,7 @@ def check_submission(data, unit, receipt, *, extra_inputs=()):
     listed = _list(receipt.get("inputs"), f"{unit}.submission.inputs")
     check_inputs(data, unit, [check_file(data, item) for item in listed], extra_inputs=extra_inputs)
     output = check_commercial_output(data, receipt.get("output"), unit=unit)
-    if scene_plan is not None:
+    if scene_plan is not None and not (allow_pending_projection_review and scene_plan["mode"] == "projected_codex"):
         _check_scene_result(data, unit, output)
     if backend == "direct_asset":
         if row["route"] != "real_capture" or output != check_file(data, data["assets"][row["source"]]):

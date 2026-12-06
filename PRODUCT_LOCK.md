@@ -1,6 +1,6 @@
 # 两套流程共用的产品保真规范
 
-UTA Style 3.68 和 UTA Video 共用产品基准。图片的画幅、光影、版式和尺寸照 UTA Style。视频的创意、分镜确认、运动、声音和跨镜审核照 UTA Video。正式成品经过各仓库对应的验收入口。
+UTA Style 3.69 和 UTA Video 共用产品基准。图片的画幅、光影、版式和尺寸照 UTA Style。视频的创意、分镜确认、运动、声音和跨镜审核照 UTA Video。正式成品经过各仓库对应的验收入口。
 
 ## 一款一份批准基准
 
@@ -66,7 +66,7 @@ V03/V04 的任务机位写 `slight_down`。V06 写 `front`、`top_down` 并按�
 
 ### UTA Style 正式入口
 
-任务头写 `product_lock: formal` 和 `rules_version: 3.68`。检查、生成和验收都用同一份原始任务和清单。已锁的 3.66 任务可继续按原版本完成。
+任务头写 `product_lock: formal` 和 `rules_version: 3.69`。检查、生成和验收都用同一份原始任务和清单。已锁的 3.66 任务可继续按原版本完成。
 
 ```bash
 python3 tools/check_set.py --task outputs/task.md --product-lock lock.json --emit outputs/task_v1.md
@@ -92,3 +92,7 @@ python3 tools/gate_video.py post manifest.json --product-lock lock.json --delive
 每镜的锁单提供 `submission` 和 `board` 签收。原视频清单的 `detail_lock` 写同一配置和基准版本。分镜签收填写同一审核员及 `board_sha256`。成片回执填 `video_submission`。生成视频的回执输入序列末尾必须是批准的分镜原图。使用单独授权的商用实拍时，核对实拍文件与批准分镜，回执记录实际素材。每镜填 `clip` 签收与 `trim` 的毫秒区间（`start_ms`、`end_ms`）。原清单的 `clip_version` 和 `cut_version` 使用受审剪段和交付正片的 SHA-256。每个可见受检部件按已批准状态写实见结果。动态取样附实际画面的文件引用和实际时码，并复核剪辑切口。最终 `cut` 记录正片文件引用、独立审核员、结论、证据和按序排列的 `units`，每项含 `id`、`clip_sha256` 及两个区间时间。获准的字节才复制到交付路径。
 
 本地入口的范围以实际调用记录为准。经营中心的自动回写、各网页的强制接入和真实商品的端到端验收单独确认。
+
+## Codex 商业分镜与图片
+
+人宠同框等高风险静帧走 [Codex 逐图逐镜出图与几何回检](PROJECTED_CODEX.md)。布置、遮挡和产品几何从当镜锁定的三维投影取得，生成后的审核绑定最终图。

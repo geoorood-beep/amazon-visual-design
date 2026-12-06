@@ -153,10 +153,14 @@ def main():
             from check_set import lock_for_execution
             from composition_preflight import composition_required
             from product_lock import check_inputs, check_submission
-            from scene_geometry import validate_image_route
+            from scene_geometry import PROJECTED, validate_image_route
 
             lock = lock_for_execution(args.product_lock, args.task, args.unit)
-            validate_image_route(lock.get('_style_scene_plans', {}).get(args.unit), 'reference_probe')
+            scene_plan = lock.get('_style_scene_plans', {}).get(args.unit)
+            projected = scene_plan is not None and scene_plan.get('mode') == PROJECTED
+            validate_image_route(scene_plan, PROJECTED if projected else 'reference_probe')
+            if projected and scene_plan['frame'] != list(expected):
+                raise ValueError('本次 --size 必须与锁定投影的画幅一致')
             approved_inputs = check_inputs(lock, args.unit, args.image)
             unit = lock['units'][args.unit]
             if unit['route'] not in ('reference', 'product_composite'):
@@ -205,7 +209,9 @@ def main():
         if lock is not None:
             submission = {'backend': 'image25', 'id': rid, 'inputs': sources,
                           'output': {'path': str(image_path), 'sha256': manifest['output_sha256']}}
-            check_submission(lock, args.unit, submission)
+            check_submission(lock, args.unit, submission, allow_pending_projection_review=True)
+            if projected:
+                manifest['status'] = 'PENDING_GEOMETRY_REVIEW'
             manifest['product_lock_submission'] = submission
     except Exception as exc:
         manifest.update(status='BLOCKED', error=str(exc).replace(key, '[REDACTED]'))
