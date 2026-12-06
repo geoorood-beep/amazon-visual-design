@@ -336,22 +336,29 @@ def package_delivery(delivery_dir, lock, cards, chosen):
         for card in cards:
             if card.kind == "panel":
                 continue
-            approvals = lock["units"][card.slot]["exports"]
-            by_path = {check_file(lock, approval["artifact"]): approval["artifact"]["sha256"]
-                       for approval in approvals}
+            unit = lock["units"][card.slot]
+            by_path = {check_file(lock, approval["artifact"]): approval for approval in unit["exports"]}
             for label, path in chosen[card.slot]:
                 path = Path(path).resolve()
                 raw = path.read_bytes()
                 sha = hashlib.sha256(raw).hexdigest()
-                if sha != by_path.get(path):
+                approval = by_path.get(path)
+                if approval is None or sha != approval["artifact"]["sha256"]:
                     raise check_set.TaskError("%s 的正式成图在验收后已改变" % path.name)
                 target = staged / path.name
                 with target.open("xb") as fh:
                     fh.write(raw)
                 size = expected_export_size(card, label)
                 validate_export_size(target, size)
-                delivered.append({"slot": card.slot, "variant": label, "path": target.name,
-                                  "size": size, "sha256": sha})
+                entry = {"slot": card.slot, "variant": label, "path": target.name, "size": size, "sha256": sha}
+                if (unit["route"] == "reference" and unit.get("scene_geometry")
+                        and unit.get("composition", {}).get("spatial") and "export_transform" in approval):
+                    source = approval["candidate"]
+                    if source["sha256"] != sha:
+                        crop = approval["export_transform"]["crop"]
+                        entry.update(native_size=image_dimensions(check_file(lock, source)), crop=crop,
+                                     resampled=size != (crop[2] - crop[0], crop[3] - crop[1]))
+                delivered.append(entry)
         manifest = {k: lock[k] for k in ("sku", "product_key", "configuration", "baseline_version", "rules_version")}
         manifest["files"] = delivered
         (staged / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",

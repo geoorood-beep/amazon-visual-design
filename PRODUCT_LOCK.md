@@ -1,6 +1,6 @@
 # 两套流程共用的产品保真规范
 
-UTA Style 3.69 和 UTA Video 共用产品基准。图片的画幅、光影、版式和尺寸照 UTA Style。视频的创意、分镜确认、运动、声音和跨镜审核照 UTA Video。正式成品经过各仓库对应的验收入口。
+UTA Style 3.70 和 UTA Video 共用产品基准。图片的画幅、光影、版式和尺寸照 UTA Style。视频的创意、分镜确认、运动、声音和跨镜审核照 UTA Video。正式成品经过各仓库对应的验收入口。
 
 ## 一款一份批准基准
 
@@ -18,7 +18,7 @@ UTA Style 3.69 和 UTA Video 共用产品基准。图片的画幅、光影、版
 
 ## 共用产品库接入
 
-将 `UTA_PRODUCT_LIBRARY` 指向获准的私有产品库 Git 检出根目录。未配置时使用本机 `~/Documents/UTA-Product` 检出。新任务运行 `python3 tools/product_library.py --lookup --sku PW002-S`。需要核对准确配置或版本时加 `--configuration` 或 `--baseline-version`。输出 `github_product` 时记录包版本和指纹，按 `--asset` 读取对应原件。输出 `design_manuscript` 表示当前远端主分支无该 SKU。查询报错时先解决错误。已锁任务沿原提交与指纹检查。
+将 `UTA_PRODUCT_LIBRARY` 指向获准的私有产品库 Git 检出根目录。未配置时使用本机 `~/Documents/UTA-Product` 检出。新任务运行 `python3 tools/product_library.py --lookup --sku PW002-S`。需要核对准确配置或版本时加 `--configuration` 或 `--baseline-version`。输出 `github_product` 时记录包版本和指纹，按 `--asset` 读取对应原件。查询有该 SKU 的九机位或 CAD 归档会返回 `github_product_archive` 及库内路径，待批准后用于正式出图。输出 `design_manuscript` 表示当前远端主分支没有该 SKU 的正式包及归档。查询报错时先解决错误。已锁任务沿原提交与指纹检查。
 
 Style 原始任务单用 v2。写准确 `sku:`，如已指定配置和批准版本可同时填 `configuration:` 和 `baseline_version:`。库内图位的 `refs.product` 写 `product-library:<SKU>/<资产 ID>`，例如 `product-library:PW002-S/V02`。编译与执行绑定清单指纹。正式 `lock.json` 使用查询输出的 `library`、`configuration`、`baseline_version`，登记实际原件的 ID、版本、路径和 SHA-256。新制作的商用产品层或单独批准的商用实拍沿用 `source_assets` 关联基准。
 
@@ -66,7 +66,7 @@ V03/V04 的任务机位写 `slight_down`。V06 写 `front`、`top_down` 并按�
 
 ### UTA Style 正式入口
 
-任务头写 `product_lock: formal` 和 `rules_version: 3.69`。检查、生成和验收都用同一份原始任务和清单。已锁的 3.66 任务可继续按原版本完成。
+任务头写 `product_lock: formal` 和 `rules_version: 3.70`。检查、生成和验收都用同一份原始任务和清单。已锁的 3.66 任务可继续按原版本完成。
 
 ```bash
 python3 tools/check_set.py --task outputs/task.md --product-lock lock.json --emit outputs/task_v1.md
@@ -96,3 +96,5 @@ python3 tools/gate_video.py post manifest.json --product-lock lock.json --delive
 ## Codex 商业分镜与图片
 
 人宠同框等高风险静帧走 [Codex 逐图逐镜出图与几何回检](PROJECTED_CODEX.md)。布置、遮挡和产品几何从当镜锁定的三维投影取得，生成后的审核绑定最终图。
+
+当前生成式正式产品场景的地标、透明产品层、独立成图和整组验收按[逐图逐镜正式流程](PROJECTED_CODEX.md)执行。

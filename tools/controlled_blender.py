@@ -13,6 +13,7 @@ from pathlib import Path
 import bpy
 import numpy as np
 from mathutils import Matrix, Vector
+from bpy_extras.object_utils import world_to_camera_view
 
 
 KEY_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
@@ -37,6 +38,7 @@ def arguments():
     product.add_argument("--product-collection", help="Exact collection name, including its nested geometry")
     parser.add_argument("--product-frame", help="Optional exact datum object name for physical bounding axes")
     parser.add_argument("--part", action="append", default=[], help="label=object[,object], repeatable")
+    parser.add_argument("--point", action="append", default=[], help="spatial point=exact marker object")
     parser.add_argument("--source", action="append", default=[], help="id=path, repeatable")
     parser.add_argument("--out", type=Path, required=True, help="New output directory")
     parser.add_argument("--samples", type=int, help="Override the saved Cycles sample count for this still")
@@ -343,6 +345,19 @@ def main():
     }
     measured_camera = camera.evaluated_get(depgraph)
     frustum = measured_camera.data.view_frame(scene=scene)
+    scene_points = {}
+    for key, name in keyed(args.point, "spatial point").items():
+        marker = exact(scene.objects, name, "Spatial marker")
+        if marker.type != "EMPTY":
+            raise ValueError(f"{name!r}: use an Empty to mark the exact scene landmark")
+        world = marker.evaluated_get(depgraph).matrix_world.translation
+        pixel = world_to_camera_view(scene, measured_camera, world)
+        scene_points[key] = {
+            "object": name,
+            "world_mm": [round(v * unit_m * 1000, 6) for v in world],
+            "pixel": [round(pixel.x * width, 4), round((1 - pixel.y) * height, 4)] if pixel.z > 0 else None,
+        }
+
     out = args.out.expanduser().resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
     if out.exists():
@@ -371,6 +386,8 @@ def main():
             "product_dimensions_basis": datum.name if datum else "scene_world_axes",
             "blender_version": bpy.app.version_string,
         }
+        if scene_points:
+            evidence["scene_points"] = scene_points
         (staging / "render-evidence.json").write_text(json.dumps(evidence, ensure_ascii=False, indent=2) + "\n")
         if sha256(source_scene) != original_digest:
             raise ValueError("The saved input scene changed while this job was running")

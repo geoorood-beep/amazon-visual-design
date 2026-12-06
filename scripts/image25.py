@@ -18,6 +18,12 @@ import uuid
 MODEL = 'gpt-image-2.5-sunburst-2026-09-08'
 BASE = 'https://api.openai.com/v1'
 KEY_FILE = Path.home() / '.config/amazon-visual/openai_api_key'
+CLEAN_PLATE_INSTRUCTIONS = (
+    'Render the same-camera clean background with the planned people and pets. '
+    'Preserve the guide’s framing, perspective, subject positions and ground contact. '
+    'Leave the planned product position empty for placement of the verified product layer. '
+    'Use the product references only to understand the reserved area and scene context.'
+)
 
 
 def digest(data):
@@ -92,6 +98,27 @@ def multipart(fields, images):
     return b''.join(parts), 'multipart/form-data; boundary=' + boundary, sources
 
 
+def clean_plate_prompt(plan, composition):
+    width, height = plan['frame']
+    bounds = ', '.join(str(value) for value in plan['targets']['product'])
+    lines = [
+        CLEAN_PLATE_INSTRUCTIONS,
+        f"Use the locked camera angle {plan['camera']} and product orientation {plan['view']} in a {width}×{height} frame.",
+        f"Maintain the support surface ({composition['support']}) beneath the reserved product bounds [{bounds}].",
+        'All guide coordinates are native pixels measured from the top-left corner. Do not draw guide marks.',
+    ]
+    for name, point in sorted(plan['spatial']['points'].items()):
+        kind = point['kind']
+        if kind in {'human', 'pet', 'ground'} and point['visible']:
+            x, y = plan['scene_points'][name]['pixel']
+            lines.append(f'Keep the {kind} landmark {name} at ({x:.1f}, {y:.1f}).')
+    for subject, support in plan['spatial']['contacts']:
+        kind = plan['spatial']['points'][subject]['kind']
+        if kind in {'human', 'pet'}:
+            lines.append(f'Keep {subject} in physical contact with {support} as shown in the guide.')
+    return '\n'.join(lines)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
@@ -141,6 +168,7 @@ def main():
     route = '/images/generations'
     sources = []
     lock = None
+    placement_background = False
     if args.command == 'edit':
         if len(args.image) > 16:
             raise ValueError('本入口最多16张参考图')
@@ -161,8 +189,12 @@ def main():
             validate_image_route(scene_plan, PROJECTED if projected else 'reference_probe')
             if projected and scene_plan['frame'] != list(expected):
                 raise ValueError('本次 --size 必须与锁定投影的画幅一致')
-            approved_inputs = check_inputs(lock, args.unit, args.image)
             unit = lock['units'][args.unit]
+            placement_background = projected and bool(scene_plan.get('spatial'))
+            if placement_background:
+                prompt += '\n\n' + clean_plate_prompt(scene_plan, unit['composition'])
+                fields['prompt'] = prompt
+            approved_inputs = check_inputs(lock, args.unit, args.image)
             if unit['route'] not in ('reference', 'product_composite'):
                 raise ValueError('此图位需要使用实拍素材或排版合成，不能提交生图')
             if composition_required(lock, args.unit) and unit['composition']['frame'] != list(expected):
@@ -187,6 +219,8 @@ def main():
         manifest.update(product_lock=str(args.product_lock.resolve()), product_lock_unit=args.unit)
         if args.task:
             manifest['task'] = str(args.task.resolve())
+    if placement_background:
+        manifest['output_role'] = 'PLACEMENT_BACKGROUND'
     def log():
         (output/'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2))
     (output/'prompt.txt').write_text(prompt)

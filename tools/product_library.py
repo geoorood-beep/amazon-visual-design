@@ -52,6 +52,20 @@ def _sku_in_tree(root, commit, sku):
     return False
 
 
+class ArchivedProductError(LockError):
+    def __init__(self, sku, commit, paths):
+        self.commit = commit
+        self.paths = paths
+        locations = ", ".join(paths)
+        super().__init__(f"{sku}: repository materials in {locations} need an approved SKU asset index before formal use")
+
+
+def _archived_sku_paths(root, commit, sku):
+    paths = [f"archive/nine-view-sets/{sku}", f"cad/{sku}"]
+    entries = _git(root, "ls-tree", "-z", commit, "--", *paths).split(b"\0")
+    return [os.fsdecode(entry.split(b"\t", 1)[1]) for entry in entries if entry]
+
+
 def _asset_role(asset):
     if asset["role"] == "appearance":
         return "detail"
@@ -221,6 +235,8 @@ def resolve_product_source(sku, root=None, *, configuration=None, baseline_versi
              error=f"{sku}: pinned product catalog revision is not in the fetched GitHub main history")
 
     if not _sku_in_tree(root, commit, sku):
+        if paths := _archived_sku_paths(root, commit, sku):
+            raise ArchivedProductError(sku, commit, paths)
         if pin is not None:
             raise LockError(f"{sku}: SKU is missing from the pinned product revision")
         return None, commit
@@ -265,6 +281,13 @@ def main(argv=None):
                       "dimensions_mm": library.dimensions_mm, "approval": library.approval, "assets": selected}
         print(json.dumps(output, ensure_ascii=False, indent=2))
         return 0
+    except ArchivedProductError as exc:
+        if args.lookup:
+            print(json.dumps({"source": "github_product_archive", "sku": args.sku,
+                              "catalog_commit": exc.commit, "status": "needs_approval",
+                              "available_paths": exc.paths}, ensure_ascii=False, indent=2))
+        print(f"Product library blocked: {exc}", file=sys.stderr)
+        return 1
     except (LockError, TypeError, ValueError, OSError) as exc:
         print(f"Product library blocked: {exc}", file=sys.stderr)
         return 1

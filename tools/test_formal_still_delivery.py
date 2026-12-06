@@ -132,6 +132,33 @@ class FormalStillDeliveryTest(unittest.TestCase):
             blender.assert_not_called()
         self.assertIn("composition", error.getvalue())
 
+    def test_execution_receives_human_and_pet_from_the_original_card(self):
+        self.write_lock()
+        task = self.task_path.read_text(encoding="utf-8")
+        task = task.replace("product_state: assembled", "product_state: assembled\nperson_id: HP02\npet_id: DP01")
+        self.task_path.write_text(task, encoding="utf-8")
+        with patch("check_set.style_scene_plan", return_value=None) as validate:
+            lock = check_set.lock_for_execution(self.lock_path, self.task_path, "P1")
+        self.assertEqual(lock["_style_scene_actors"], {"P1": ["human", "pet"]})
+        self.assertEqual(lock["_style_scene_units"], {"P1"})
+        self.assertEqual(validate.call_args.args, (lock, "P1"))
+
+    def test_flat_product_layer_stays_available_in_studio_but_cannot_skip_actor_geometry(self):
+        self.write_lock()
+        data = json.loads(self.lock_path.read_text(encoding="utf-8"))
+        data["assets"]["layer"] = {**data["assets"]["geometry"], **self.file_ref(self.candidate), "id": "layer",
+                                   "role": "product_layer", "commercial_origin": {"method": "render",
+                                                                                  "evidence": self.file_ref(self.geometry)}}
+        data["units"]["P1"].update(route="product_composite", source="layer")
+        self.lock_path.write_text(json.dumps(data), encoding="utf-8")
+        check_set.lock_for_execution(self.lock_path, self.task_path, "P1")
+
+        task = self.task_path.read_text(encoding="utf-8")
+        task = task.replace("product_state: assembled", "product_state: assembled\npet: golden retriever")
+        self.task_path.write_text(task, encoding="utf-8")
+        with self.assertRaisesRegex(product_lock.LockError, "须用逐镜投影合成或同机位实拍"):
+            check_set.lock_for_execution(self.lock_path, self.task_path, "P1")
+
     def test_pinned_367_scene_still_requires_controlled_receipt_for_exact_candidate(self):
         self.write_lock(rules_version="3.67", composition=False)
         task = self.task_path.read_text(encoding="utf-8")
@@ -165,6 +192,137 @@ class FormalStillDeliveryTest(unittest.TestCase):
                 self.build()
                 self.assertEqual(verify.call_args.args[1:], ("P1", self.candidate.resolve()))
                 self.assertEqual(verify.call_args.kwargs, {"required": True})
+
+    def test_projected_image25_original_manifest_can_ship_only_after_geometry_review(self):
+        self.write_lock(rules_version="3.69")
+        task = self.task_path.read_text(encoding="utf-8")
+        self.task_path.write_text(task.replace(f"rules_version: {product_lock.RULES_VERSION['style']}",
+                                               "rules_version: 3.69"), encoding="utf-8")
+        data = json.loads(self.lock_path.read_text(encoding="utf-8"))
+        row = data["units"]["P1"]
+        receipt = {"backend": "image25", "id": "image25-request", "inputs": [self.file_ref(self.geometry)],
+                   "output": self.file_ref(self.candidate)}
+        row["submission"] = receipt
+        manifest = self.root / "image25-manifest.json"
+        manifest.write_text(json.dumps({"status": "PENDING_GEOMETRY_REVIEW", "product_lock_unit": "P1",
+                                        "product_lock_submission": receipt}), encoding="utf-8")
+        original = manifest.read_bytes()
+        row["submission_record"] = self.file_ref(manifest)
+        self.lock_path.write_text(json.dumps(data), encoding="utf-8")
+
+        with patch("scene_geometry.validate_plan", return_value=None):
+            with self.assertRaisesRegex(check_set.TaskError, "does not match its image25 run manifest"):
+                self.build()
+        plan = {"mode": "projected_codex", "frame": [256, 256], "dimensions_mm": [300, 200, 100],
+                "targets": {"product": [30, 30, 160, 160]}}
+        with patch("scene_geometry.validate_plan", return_value=plan):
+            with patch("scene_geometry.validate_result", side_effect=scene_geometry.GeometryError("geometry review missing")):
+                with self.assertRaisesRegex(check_set.TaskError, "geometry review missing"):
+                    self.build()
+            self.assertFalse(self.delivery.exists())
+            with patch("scene_geometry.validate_result") as verify:
+                self.build()
+                self.assertEqual(verify.call_args.args[1:], ("P1", self.candidate.resolve()))
+                self.assertEqual(verify.call_args.kwargs, {"required": True})
+        self.assertTrue(self.delivery.exists())
+        self.assertEqual(manifest.read_bytes(), original)
+
+    def test_spatial_image25_ships_only_checked_composition_or_proportional_exports(self):
+        from locked_composite import composite
+
+        def write_record(name, value):
+            path = self.root / name
+            path.write_text(json.dumps(value), encoding="utf-8")
+            return self.file_ref(path)
+
+        frame = (256, 256)
+        bounds = [78, 76, 178, 116]
+        alpha = self.Image.new("L", frame)
+        alpha.paste(255, bounds)
+        mask = self.root / "product.pgm"
+        alpha.save(mask)
+        layer = self.root / "product.png"
+        rgba = self.Image.new("RGBA", frame, (135, 115, 95, 0))
+        rgba.putalpha(alpha)
+        rgba.save(layer)
+        placed = self.root / "placed.png"
+        composite(self.candidate, layer, None, alpha.tobytes(), frame).save(placed)
+        projection = write_record("projection.json", {"masks": {"product": self.file_ref(mask)}})
+        plan_ref = write_record("plan.json", {"test": "locked Blender projection input"})
+        points = {"product": [100, 100], "human": [170, 140]}
+        spatial = {"points": {name: {"visible": True} for name in points}, "spans": {}, "contacts": [], "details": {}}
+        plan = {"mode": "projected_codex", "frame": list(frame), "dimensions_mm": [300, 200, 100],
+                "targets": {"product": bounds}, "guide": self.file_ref(self.geometry), "projection": projection,
+                "spatial": spatial, "scene_points": {name: {"pixel": pixel} for name, pixel in points.items()},
+                "sources": [self.file_ref(self.geometry)]}
+
+        self.write_lock()
+        data = json.loads(self.lock_path.read_text(encoding="utf-8"))
+        row = data["units"]["P1"]
+        row["composition"]["spatial"] = spatial
+        receipt = {"backend": "image25", "id": "image25-request", "inputs": [self.file_ref(self.geometry)],
+                   "output": self.file_ref(self.candidate)}
+        row["submission"] = receipt
+        row["submission_record"] = write_record("image25-manifest.json", {"status": "PENDING_GEOMETRY_REVIEW",
+                                                                          "product_lock_unit": "P1",
+                                                                          "product_lock_submission": receipt})
+        original = Path(row["submission_record"]["path"]).read_bytes()
+        review = write_record("review.json", {"schema": "uta-projected-image-review/v1", "plan_sha256": plan_ref["sha256"],
+                                             "artifact": self.file_ref(placed), "reviewer": "reviewer",
+                                             "masks": {"product": self.file_ref(mask)},
+                                             "observations": {"points": points, "details": {}}})
+
+        def save_result(background):
+            placement = write_record("placement.json", {"schema": "uta-projected-composite/v1", "plan_sha256": plan_ref["sha256"],
+                          "background": self.file_ref(background), "layer": self.file_ref(layer), "artifact": self.file_ref(placed)})
+            row["scene_geometry"] = {"plan": plan_ref, "result": write_record("result.json", {"schema": scene_geometry.RESULT_SCHEMA,
+                                     "plan_sha256": plan_ref["sha256"], "artifact": self.file_ref(placed),
+                                     "review": review, "composite": placement})}
+
+        def save_variant(record, path, crop, size, *, redraw=False):
+            with self.Image.open(placed) as master:
+                image = master.crop(crop).resize(size, self.Image.Resampling.LANCZOS)
+            if redraw:
+                image.putpixel((0, 0), (0, 0, 0, 255))
+            image.save(path)
+            row["exports"][record].update(artifact=self.file_ref(path), candidate=self.file_ref(placed),
+                                          export_transform={"crop": crop},
+                                          checks={"shape": {"result": "pass", "evidence": self.file_ref(path)}})
+
+        def save_lock():
+            self.lock_path.write_text(json.dumps(data), encoding="utf-8")
+
+        desktop_crop = [0, 60, 244, 160]
+        save_variant(0, self.desktop, desktop_crop, (1464, 600))
+        save_variant(1, self.mobile, [0, 0, 256, 192], (600, 450))
+        with patch("scene_geometry.validate_plan", return_value=plan):
+            alternate_background = self.root / "alternate.png"
+            self.Image.new("RGB", frame, (35, 55, 95)).save(alternate_background)
+            save_result(alternate_background)
+            save_lock()
+            with self.assertRaisesRegex(check_set.TaskError, "background differs from the image-generator receipt"):
+                self.build()
+
+            save_result(self.candidate)
+            save_variant(0, self.desktop, [0, 35, 244, 135], (1464, 600))
+            save_lock()
+            with self.assertRaisesRegex(check_set.TaskError, "crop cuts the reviewed human point"):
+                self.build()
+
+            save_variant(0, self.desktop, desktop_crop, (1464, 600), redraw=True)
+            save_lock()
+            with self.assertRaisesRegex(check_set.TaskError, "export pixels differ"):
+                self.build()
+
+            save_variant(0, self.desktop, desktop_crop, (1464, 600))
+            save_lock()
+            self.build()
+        self.assertTrue(self.delivery.exists())
+        self.assertEqual(Path(row["submission_record"]["path"]).read_bytes(), original)
+        published = json.loads((self.delivery / "manifest.json").read_text(encoding="utf-8"))["files"]
+        self.assertEqual(published[0]["native_size"], [256, 256])
+        self.assertEqual(published[0]["crop"], desktop_crop)
+        self.assertTrue(published[0]["resampled"])
 
 
 if __name__ == "__main__":

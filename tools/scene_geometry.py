@@ -14,7 +14,11 @@ from composition_preflight import (
     CompositionError, composition_fingerprint, composition_required, validate_composition, validate_rendered_composition,
 )
 
+from locked_composite import LayerError, composite
+from spatial_review import SpatialError, check_observation, check_projection, definition, enabled
+
 PLAN_SCHEMA = "uta-scene-plan/v1"
+DESIGN_SCHEMA = "uta-scene-design/v1"
 RESULT_SCHEMA = "uta-scene-result/v1"
 RENDER_SCHEMA = "uta-blender-scene/v1"
 PREFLIGHT_SCHEMA = "uta-static-preflight/v1"
@@ -138,6 +142,42 @@ def _ordered_inputs(data, unit_id):
     ]
 
 
+def _spatial(data, unit_id, mode):
+    try:
+        return definition(data, unit_id, required=mode == PROJECTED and enabled(data))
+    except SpatialError as exc:
+        raise GeometryError(str(exc)) from exc
+
+
+def _check_spatial(spec, worker, frame, targets):
+    try:
+        return check_projection(spec, worker.get("scene_points"), frame, targets)
+    except SpatialError as exc:
+        raise GeometryError(str(exc)) from exc
+
+
+
+def _check_design(data, unit_id, plan, directory):
+    design, where = _json_reference(directory, plan.get("design"), "same-camera scene design")
+    identity = {"schema": DESIGN_SCHEMA, "unit": unit_id,
+                **{key: data.get(key) for key in ("sku", "configuration", "baseline_version")}}
+    _require(all(design.get(key) == value for key, value in identity.items()),
+             f"{unit_id}: design draft belongs to another SKU or shot")
+    _file(where, design.get("brief"), "original space and camera brief")
+    _file(where, design.get("source_scene"), "blocking product assembly")
+    _require(design.get("scene") == plan["scene"] and design.get("guide") == plan["guide"],
+             f"{unit_id}: commercial scene must use the designed assembly, camera and draft")
+    blocking, _ = _json_reference(where, design.get("blocking"), "authored blocking")
+    composition = data["units"][unit_id]["composition"]
+    _require(all(blocking.get(key) == plan[key] for key in ("camera_name", "frame", "parts", "product_objects"))
+             and all(blocking.get(key) == composition[key] for key in ("camera", "anchors")),
+             f"{unit_id}: the composition or camera differs from the authored draft")
+    _require(blocking.get("actors") == data["units"][unit_id].get("scene_actors"),
+             f"{unit_id}: human/pet casting differs from the scene design")
+    _require(blocking.get("spatial") == {key: item for key, item in plan["spatial"].items() if key != "details"},
+             f"{unit_id}: the shot's physical spans, placement or contacts differ from the draft")
+
+
 def validate_plan(data, unit_id, required=False):
     """Verify source scene, target masks and exact product/task identity before creating a still."""
     unit = data["units"][unit_id]
@@ -174,10 +214,16 @@ def validate_plan(data, unit_id, required=False):
         _require(set(parts) == set(plan["targets"]) - {"product"}, "component selection differs from scene targets")
         for key, values in parts.items():
             _name_list(values, key)
+        spatial = _spatial(data, unit_id, mode)
+        _require(plan.get("spatial") == spatial, f"{unit_id}: spatial plan differs from the shot")
         projection, where = _json_reference(directory, plan.get("projection"), "pre-rendered geometry evidence")
         _check_worker(plan, projection, where, "plan")
         _require(_measure_masks(projection, where, frame) == plan["targets"],
                  f"{unit_id}: scene target bounds differ from planned geometry masks")
+        if spatial:
+            projected_points = _check_spatial(spatial, projection, frame, plan["targets"])
+            _require(plan.get("scene_points") == projected_points, f"{unit_id}: spatial points differ from the locked camera projection")
+
         try:
             validate_rendered_composition(data, unit_id, plan, projection)
         except CompositionError as exc:
@@ -190,6 +236,8 @@ def validate_plan(data, unit_id, required=False):
             _require(guide in expected_inputs and data["assets"][guide["id"]]["role"] == "scene",
                      f"{unit_id}: projected Codex needs its same-shot guide in the actual image inputs")
             _check_png_frame(_file(directory, guide, "same-shot projection guide"), frame)
+            if spatial and enabled(data):
+                _check_design(data, unit_id, plan, directory)
         sources = plan["sources"]
         _require(sources[:len(expected_inputs)] == expected_inputs, "locked image references are missing from scene sources")
     return plan
@@ -299,7 +347,7 @@ def _artifact_reference(data, artifact):
     return path
 
 
-def validate_result(data, unit_id, artifact, required=False):
+def validate_result(data, unit_id, artifact, required=False, generated_background=None):
     """Verify the actual render and independently calculate deviation from visibility masks."""
     plan = validate_plan(data, unit_id, required)
     if plan is None:
@@ -309,8 +357,8 @@ def validate_result(data, unit_id, artifact, required=False):
     result, directory = _json_reference(data["_directory"], envelope.get("result"), "scene geometry result")
     _require(result.get("schema") == RESULT_SCHEMA and result.get("plan_sha256") == envelope["plan"]["sha256"],
              f"{unit_id}: geometry result is for a different plan")
-    candidate = _artifact_reference(data, artifact)
     evidenced = _file(directory, result.get("artifact"), "geometry-tested output")
+    candidate = evidenced if artifact is None and generated_background is not None else _artifact_reference(data, artifact)
     _require(_sha(candidate) == _sha(evidenced), f"{unit_id}: geometry evidence is for a different image")
     frame = _frame(plan["frame"])
     _check_png_frame(candidate, frame)
@@ -326,6 +374,15 @@ def validate_result(data, unit_id, artifact, required=False):
                  f"{unit_id}: geometry review requires a reviewer independent of the producer")
         measured = _measure_masks(record, where, frame)
         _require("product" in measured, "review requires a mask traced on the generated product")
+        spatial_metrics = None
+        if plan.get("spatial"):
+            try:
+                spatial_metrics = check_observation(
+                    plan["spatial"], plan["scene_points"], record.get("observations"), frame, measured)
+            except (SpatialError, KeyError, TypeError) as exc:
+                raise GeometryError(f"{unit_id}: {exc}") from exc
+            _verify_projected_composite(plan, result, directory, candidate, generated_background)
+
         try:
             validate_composition(data, unit_id, {**plan, "targets": measured})
         except CompositionError as exc:
@@ -382,7 +439,13 @@ def validate_result(data, unit_id, artifact, required=False):
         part_errors[key] = axes
     preflight = result.get("preflight")
     validate_preflight(data, unit_id, plan, preflight, required=data.get("workflow") == "video")
-    return {"width_error_pct": round(width_error * 100, 4), "parts": part_errors, "preflight": preflight}
+    metrics = {"artifact": str(candidate), "width_error_pct": round(width_error * 100, 4), "parts": part_errors, "preflight": preflight}
+    if plan["mode"] == PROJECTED and spatial_metrics is not None:
+        metrics["spatial"] = spatial_metrics
+        metrics["reviewed_bounds"] = measured
+        metrics["reviewed_points"] = record["observations"]["points"]
+        metrics["reviewed_details"] = record["observations"]["details"]
+    return metrics
 
 
 def _write_json(path, record):
@@ -429,6 +492,8 @@ def _run_worker(args, plan, phase):
         command.extend(("--part", f"{key}={','.join(parts)}"))
     if plan.get("product_frame"):
         command.extend(("--product-frame", plan["product_frame"]))
+    for key, point in (plan.get("spatial") or {}).get("points", {}).items():
+        command.extend(("--point", f'{key}={point["object"]}'))
     for entry in plan["sources"]:
         command.extend(("--source", f'{entry["id"]}={entry["path"]}'))
     if getattr(args, "samples", None):
@@ -479,6 +544,13 @@ def _prepare(args):
         guide = next((item for item in inputs if item["id"] == args.guide_id), None)
         _require(guide is not None, "the same-shot guide must be among the locked inputs")
         plan.update(mode=PROJECTED, guide=guide)
+        if enabled(data):
+            _require(getattr(args, "design", None) is not None, "prepare the physical shot with scene_design first")
+            plan["design"] = _reference(args.design)
+    spatial = _spatial(data, args.unit, plan["mode"])
+    if spatial:
+        plan["spatial"] = spatial
+
     if args.product_frame:
         plan["product_frame"] = args.product_frame
     if args.product_collection:
@@ -492,6 +564,9 @@ def _prepare(args):
     _validate_target_map(plan["targets"], tuple(plan["frame"]))
     _require(set(plan["targets"]) == {"product", *part_objects}, "planned masks differ from selected objects")
     plan["projection"] = _reference(path)
+    if spatial:
+        plan["scene_points"] = _check_spatial(spatial, report, _frame(plan["frame"]), plan["targets"])
+
     reference = _write_json(path.parent / "scene-plan.json", plan)
     unit["scene_geometry"] = {"plan": reference}
     validate_plan(data, args.unit, required=True)
@@ -532,6 +607,57 @@ def _render(args):
     return {"scene_geometry": unit["scene_geometry"], "submission": submission, "metrics": metrics}
 
 
+def _composed_image(plan, receipt, directory):
+    frame = _frame(plan["frame"])
+    projection, where = _json_reference(directory, plan["projection"], "CAD visibility record")
+    mask = _mask_pixels(_file(where, projection["masks"]["product"], "visible CAD product mask"), frame)
+    background = _file(directory, receipt.get("background"), "clean same-camera background")
+    layer = _file(directory, receipt.get("layer"), "placed commercial product layer")
+    _require(receipt["layer"]["sha256"] not in {item["sha256"] for item in plan["sources"]},
+             "product reference source cannot be reused as the commercial product layer")
+    foreground = _file(directory, receipt["foreground"], "foreground occluder") if receipt.get("foreground") else None
+    try:
+        return composite(background, layer, foreground, mask, frame)
+    except LayerError as exc:
+        raise GeometryError(str(exc)) from exc
+
+
+def _verify_projected_composite(plan, result, directory, candidate, generated_background=None):
+    receipt, where = _json_reference(directory, result.get("composite"), "product placement receipt")
+    _require(receipt.get("schema") == "uta-projected-composite/v1"
+             and receipt.get("plan_sha256") == result["plan_sha256"]
+             and _sha(_file(where, receipt.get("artifact"), "placed image")) == _sha(candidate),
+             "product placement receipt differs from the locked plan or final image")
+    if generated_background is not None:
+        background = _file(where, receipt.get("background"), "clean same-camera background")
+        _require(_sha(background) == _sha(Path(generated_background)),
+                 "product placement background differs from the image-generator receipt")
+    expected = _composed_image(plan, receipt, where)
+    from PIL import Image
+    with Image.open(candidate) as source:
+        _require(source.convert("RGBA").tobytes() == expected.tobytes(),
+                 "final image does not contain the locked same-camera product composition")
+
+
+def _compose_projection(args):
+    data, unit = _unit_args(args)
+    plan = validate_plan(data, args.unit, required=True)
+    validate_image_route(plan, PROJECTED)
+    _require(plan.get("spatial"), "locked product placement requires the spatial projection plan")
+    _require(not args.out.exists(), "choose a new output directory")
+    receipt = {"schema": "uta-projected-composite/v1", "plan_sha256": unit["scene_geometry"]["plan"]["sha256"],
+               "background": _reference(args.background), "layer": _reference(args.layer)}
+    if args.foreground:
+        receipt["foreground"] = _reference(args.foreground)
+    placed = _composed_image(plan, receipt, data["_directory"])
+    args.out.mkdir(parents=True, exist_ok=False)
+    output = args.out / "placed.png"
+    placed.save(output, "PNG")
+    receipt["artifact"] = _reference(output)
+    return {"artifact": receipt["artifact"], "composite": _write_json(args.out / "placement.json", receipt)}
+
+
+
 def _review_projected(args):
     data, unit = _unit_args(args)
     plan = validate_plan(data, args.unit, required=True)
@@ -541,15 +667,18 @@ def _review_projected(args):
     plan_sha = unit["scene_geometry"]["plan"]["sha256"]
     masks = {key: _reference(path) for key, path in _keyed(args.mask, "mask").items()}
     _require(set(masks) == set(plan["targets"]), "review masks must cover the locked product and components")
-    review = _write_json(args.out / "image-review.json", {
-        "schema": "uta-projected-image-review/v1", "plan_sha256": plan_sha,
-        "artifact": artifact, "reviewer": args.reviewer, "masks": masks,
-    })
+    review_record = {"schema": "uta-projected-image-review/v1", "plan_sha256": plan_sha,
+                     "artifact": artifact, "reviewer": args.reviewer, "masks": masks}
+    if plan.get("spatial"):
+        _require(args.observations and args.composite, "require final-image observations and product placement receipt")
+        review_record["observations"] = _json(args.observations)
+    review = _write_json(args.out / "image-review.json", review_record)
     preflight = _reference(args.preflight) if args.preflight else None
-    result = _write_json(args.out / "scene-result.json", {
-        "schema": RESULT_SCHEMA, "plan_sha256": plan_sha,
-        "artifact": artifact, "review": review, "preflight": preflight,
-    })
+    result_record = {"schema": RESULT_SCHEMA, "plan_sha256": plan_sha,
+                     "artifact": artifact, "review": review, "preflight": preflight}
+    if args.composite:
+        result_record["composite"] = _reference(args.composite)
+    result = _write_json(args.out / "scene-result.json", result_record)
     unit["scene_geometry"]["result"] = result
     metrics = validate_result(data, args.unit, artifact, required=True)
     return {"scene_geometry": unit["scene_geometry"], "metrics": metrics}
@@ -559,7 +688,7 @@ def _review_projected(args):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest="command", required=True)
-    for name in ("plan", "render", "review-projection"):
+    for name in ("plan", "render", "review-projection", "compose-projection"):
         sub = modes.add_parser(name)
         sub.add_argument("--lock", required=True, type=Path)
         sub.add_argument("--unit", required=True)
@@ -569,6 +698,7 @@ def main(argv=None):
             sub.add_argument("--scene", required=True, type=Path)
             sub.add_argument("--camera-name", required=True)
             sub.add_argument("--guide-id", help="select the locked same-shot scene image for projected Codex finish")
+            sub.add_argument("--design", type=Path, help="bind the scene_design receipt to this shot")
             sub.add_argument("--dimensions-mm", type=float, nargs=3, required=True)
             selection = sub.add_mutually_exclusive_group(required=True)
             selection.add_argument("--product-object", action="append")
@@ -581,14 +711,20 @@ def main(argv=None):
             sub.add_argument("--task", type=Path, help="original UTA Style formal task")
             sub.add_argument("--verified-by", required=True)
             sub.add_argument("--samples", type=int)
+        elif name == "compose-projection":
+            sub.add_argument("--background", type=Path, required=True)
+            sub.add_argument("--layer", type=Path, required=True)
+            sub.add_argument("--foreground", type=Path)
         else:
+            sub.add_argument("--observations", type=Path)
+            sub.add_argument("--composite", type=Path)
             sub.add_argument("--image", type=Path, required=True)
             sub.add_argument("--reviewer", required=True)
             sub.add_argument("--mask", action="append", required=True)
             sub.add_argument("--preflight", type=Path)
     args = parser.parse_args(argv)
     try:
-        output = {"plan": _prepare, "render": _render, "review-projection": _review_projected}[args.command](args)
+        output = {"plan": _prepare, "render": _render, "review-projection": _review_projected, "compose-projection": _compose_projection}[args.command](args)
     except (GeometryError, OSError, KeyError) as exc:
         parser.exit(1, f"Geometry check failed: {exc}\n")
     print(json.dumps(output, ensure_ascii=False, indent=2))

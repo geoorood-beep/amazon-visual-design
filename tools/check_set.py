@@ -1863,11 +1863,21 @@ def task_text_from(text):
     return text
 
 
+def card_scene_actors(card):
+    if not card.is_image:
+        return []
+    interaction = INTERACTIONS.get(card.f("interaction"))
+    actors = []
+    if interaction == "human" or any(not card.is_none(key) for key in ("human_action", "person_id")):
+        actors.append("human")
+    if interaction == "pet" or any(not card.is_none(key) for key in ("pet", "pet_action", "pet_id")):
+        actors.append("pet")
+    return actors
+
+
 def card_needs_scene_geometry(card):
     return card.is_image and (
-        any(not card.is_none(key) for key in ("pet", "pet_action", "human_action", "person_id"))
-        or INTERACTIONS.get(card.f("interaction")) in {"pet", "human"}
-        or card.f("camera") in OVERHEAD | {"low_angle"}
+        bool(card_scene_actors(card)) or card.f("camera") in OVERHEAD | {"low_angle"}
         or card.f("lens") in SCALE_SENSITIVE_LENSES
         or card.f("shot_size") in CLOSE_SHOTS
     )
@@ -1903,6 +1913,7 @@ def formal_product_lock(version, header, cards, lock_path=None, *, execution_uni
         raise TaskError("正式产品锁定图位范围与任务不一致，缺少 %s，多出 %s" % (
             ", ".join(sorted(missing)) or "无", ", ".join(sorted(extra)) or "无"))
     lock["_style_scene_units"] = {card.slot for card in cards if card_needs_scene_geometry(card)}
+    lock["_style_scene_actors"] = {card.slot: actors for card in cards if (actors := card_scene_actors(card))}
     lock["_style_scene_plans"] = {}
     for card in cards:
         unit = units[card.slot]
@@ -1915,6 +1926,9 @@ def formal_product_lock(version, header, cards, lock_path=None, *, execution_uni
             continue
         if unit["route"] in ("derived", "no_product"):
             raise TaskError("%s 的商品图位须声明实际产品来源" % card.slot)
+        if (rules_version == PRODUCT_LOCK_VERSION and card.slot in lock["_style_scene_units"]
+                and unit["route"] == "product_composite"):
+            raise TaskError(f"{card.slot}: 有人物、宠物或高风险机位的图位须用逐镜投影合成或同机位实拍")
         fields = {"state": card_state(card)}
         if card.kind != "main":
             fields.update(view=card.f("product_view"), camera=card.f("camera"))
@@ -2180,6 +2194,15 @@ def run(task_path, emit=None, views_path=None, root=".", state=None, out=sys.std
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] == "design":
+        from scene_design import main as design
+
+        return design(argv[1:])
+    if argv and argv[0] == "repair":
+        from repair_loop import main as repair
+
+        return repair(argv[1:])
     ap = argparse.ArgumentParser(description="UTA Style v3.2 whole-set check and v2->v1 compiler")
     ap.add_argument("--task", required=True, help="outputs/task.md")
     ap.add_argument("--emit", help="where to write the card_version 1 task for check_card.py")

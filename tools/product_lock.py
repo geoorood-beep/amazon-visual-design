@@ -7,8 +7,9 @@ import sys
 from pathlib import Path
 
 SCHEMA = "uta-product-lock/v1"
-RULES_VERSION = {"style": "3.69", "video": "1.25"}
-STYLE_GEOMETRY_VERSIONS = (RULES_VERSION["style"], "3.68", "3.67")
+RULES_VERSION = {"style": "3.70", "video": "1.25"}
+STYLE_PROJECTED_VERSIONS = (RULES_VERSION["style"], "3.69")
+STYLE_GEOMETRY_VERSIONS = (*STYLE_PROJECTED_VERSIONS, "3.68", "3.67")
 STYLE_RULE_VERSIONS = (*STYLE_GEOMETRY_VERSIONS, "3.66")
 PRODUCT_ROLES = {"geometry", "detail", "state", "product_layer", "capture"}
 ALL_ROLES = PRODUCT_ROLES | {"style", "scene"}
@@ -250,6 +251,10 @@ def load_lock(path, *, workflow, rules_version=None, sku=None, product_key=None)
     for name, unit in units.items():
         if unit["route"] in {"real_capture", "product_composite"}:
             check_commercial_output(data, data["assets"][unit["source"]], unit=name)
+    if workflow == "style":
+        from series_stills import validate_still_series
+
+        validate_still_series(data)
     return data
 
 
@@ -273,10 +278,14 @@ def style_scene_plan(data, name):
     try:
         plan = validate_plan(data, name, required=required)
         if plan is not None:
-            validate_image_route(plan, "projected_codex" if data["rules_version"] == RULES_VERSION["style"] and plan["mode"] == "projected_codex" else "controlled_render")
+            mode = "controlled_render"
+            if (data["rules_version"] == RULES_VERSION["style"] and required
+                    or data["rules_version"] in STYLE_PROJECTED_VERSIONS and plan["mode"] == "projected_codex"):
+                mode = "projected_codex"
+            validate_image_route(plan, mode)
     except GeometryError as exc:
         raise LockError(str(exc)) from exc
-    if data["rules_version"] in {RULES_VERSION["style"], "3.68"}:
+    if data["rules_version"] in (*STYLE_PROJECTED_VERSIONS, "3.68"):
         from composition_preflight import CompositionError, validate_composition
 
         try:
@@ -286,11 +295,11 @@ def style_scene_plan(data, name):
     return plan
 
 
-def _check_scene_result(data, unit, artifact):
+def _check_scene_result(data, unit, artifact, **options):
     from scene_geometry import GeometryError, validate_result
 
     try:
-        validate_result(data, unit, artifact, required=True)
+        return validate_result(data, unit, artifact, required=True, **options)
     except GeometryError as exc:
         raise LockError(str(exc)) from exc
 
@@ -311,6 +320,12 @@ def check_inputs(data, unit, paths, *, extra_inputs=()):
 
 
 def check_submission(data, unit, receipt, *, extra_inputs=(), allow_pending_projection_review=False):
+    output, _, _ = _check_submission(data, unit, receipt, extra_inputs=extra_inputs,
+                                     allow_pending_projection_review=allow_pending_projection_review)
+    return output
+
+
+def _check_submission(data, unit, receipt, *, extra_inputs=(), allow_pending_projection_review=False):
     receipt = _dict(receipt, f"{unit}.submission")
     backend = receipt.get("backend")
     if backend not in BACKENDS:
@@ -328,12 +343,17 @@ def check_submission(data, unit, receipt, *, extra_inputs=(), allow_pending_proj
     listed = _list(receipt.get("inputs"), f"{unit}.submission.inputs")
     check_inputs(data, unit, [check_file(data, item) for item in listed], extra_inputs=extra_inputs)
     output = check_commercial_output(data, receipt.get("output"), unit=unit)
+    placed_review = None
     if scene_plan is not None and not (allow_pending_projection_review and scene_plan["mode"] == "projected_codex"):
-        _check_scene_result(data, unit, output)
+        if scene_plan["mode"] == "projected_codex" and scene_plan.get("spatial"):
+            placed_review = _check_scene_result(data, unit, None, generated_background=output)
+            output = check_commercial_output(data, _file_ref(placed_review["artifact"]), unit=unit)
+        else:
+            _check_scene_result(data, unit, output)
     if backend == "direct_asset":
         if row["route"] != "real_capture" or output != check_file(data, data["assets"][row["source"]]):
             raise LockError(f"{unit}: direct asset must be the registered real capture")
-    return output
+    return output, scene_plan, placed_review
 
 
 def _check_production(data, unit, record, artifact):
@@ -382,10 +402,50 @@ def check_approval(data, unit, record, expected_path=None):
     return artifact
 
 
+def _check_projected_export(data, unit, record, candidate, review):
+    if record["artifact"]["sha256"] == record["candidate"]["sha256"]:
+        return
+    transform = _dict(record.get("export_transform"), f"{unit}.export_transform")
+    crop = transform.get("crop")
+    source = _image(candidate).convert("RGBA")
+    if (set(transform) != {"crop"} or not isinstance(crop, list) or len(crop) != 4
+            or any(type(n) is not int for n in crop)):
+        raise LockError(f"{unit}: export needs four integer crop coordinates from the reviewed placement")
+    left, top, right, bottom = crop
+    if not (0 <= left < right <= source.width and 0 <= top < bottom <= source.height):
+        raise LockError(f"{unit}: export crop leaves the reviewed image")
+    for name, bounds in review["reviewed_bounds"].items():
+        if bounds and not (left <= bounds[0] < bounds[2] <= right and top <= bounds[1] < bounds[3] <= bottom):
+            raise LockError(f"{unit}: export crop cuts the reviewed {name}")
+    for name, point in review["reviewed_points"].items():
+        if point and not (left <= point[0] < right and top <= point[1] < bottom):
+            raise LockError(f"{unit}: export crop cuts the reviewed {name} point")
+    path = check_file(data, record["artifact"])
+    artifact = _image(path).convert("RGBA")
+    if path.suffix.lower() != ".png" or artifact.width * (bottom - top) != artifact.height * (right - left):
+        raise LockError(f"{unit}: projected export must be a PNG preserving the reviewed crop aspect ratio")
+    for name, spec in data["units"][unit]["composition"]["parts"].items():
+        if spec["visibility"] != "readable":
+            continue
+        x0, y0, x1, y1 = review["reviewed_bounds"][name]
+        min_width, min_height = spec["min_size_px"]
+        if ((x1 - x0) * artifact.width < min_width * (right - left)
+                or (y1 - y0) * artifact.height < min_height * (bottom - top)):
+            raise LockError(f"{unit}/{name}: export scaling makes this detail smaller than its readability minimum")
+    from PIL import Image
+
+    expected = source.crop(tuple(crop)).resize(artifact.size, Image.Resampling.LANCZOS)
+    if artifact.tobytes() != expected.tobytes():
+        raise LockError(f"{unit}: export pixels differ from the proportional crop of the reviewed placement")
+
+
 def check_exports(data, mapping):
     """Verify every delivered still, including all variants and derived panels."""
+    from series_stills import validate_still_series
+
     if set(mapping) != set(data["units"]):
         raise LockError("formal export does not cover exactly the declared units")
+    validate_still_series(data)
     exported = {}
     for unit, paths in mapping.items():
         row = _unit(data, unit)
@@ -398,16 +458,21 @@ def check_exports(data, mapping):
             raise LockError(f"{unit}: export file differs from the reviewed file")
         if row["route"] != "derived":
             receipt = row.get("submission")
-            candidate = check_submission(data, unit, receipt)
+            candidate, scene_plan, placed_review = _check_submission(data, unit, receipt)
             if receipt["backend"] == "image25":
                 log = check_file(data, row.get("submission_record"))
                 recorded = _dict(json.loads(log.read_text(encoding="utf-8")), "image25 run manifest")
-                if (recorded.get("status") != "CANDIDATE_SAVED" or recorded.get("product_lock_unit") != unit
+                expected_status = "CANDIDATE_SAVED"
+                if scene_plan is not None and scene_plan["mode"] == "projected_codex":
+                    expected_status = "PENDING_GEOMETRY_REVIEW"
+                if (recorded.get("status") != expected_status or recorded.get("product_lock_unit") != unit
                         or recorded.get("product_lock_submission") != receipt):
                     raise LockError(f"{unit}: submission does not match its image25 run manifest")
             for record in approvals:
                 if check_file(data, record.get("candidate")) != candidate:
                     raise LockError(f"{unit}: export is not linked to the recorded candidate")
+                if placed_review is not None:
+                    _check_projected_export(data, unit, record, candidate, placed_review)
         exported[unit] = actual
     for unit, row in data["units"].items():
         if row["route"] != "derived":

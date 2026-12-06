@@ -189,6 +189,60 @@ class ClientTests(unittest.TestCase):
         for size in ['1464x600', '600x450', '0x0', '99999x99999', 'auto']:
             with self.assertRaises(ValueError): m.validate_size(size)
 
+    def test_spatial_projected_edit_requests_and_records_a_clean_background(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            prompt = root / 'prompt.txt'
+            original_prompt = 'Arrange an adult and a pet in the kitchen'
+            prompt.write_text(original_prompt, encoding='utf-8')
+            reference = root / 'guide.png'
+            png = (b'\x89PNG\r\n\x1a\n' + struct.pack('>I', 13) + b'IHDR'
+                   + struct.pack('>II', 1024, 1024) + b'\x08\x02\x00\x00\x00' + b'0000')
+            reference.write_bytes(png)
+            raw_response = {'data': [{'b64_json': base64.b64encode(png[:-4] + b'1111').decode()}]}
+            plan = {
+                'mode': 'projected_codex', 'frame': [1024, 1024], 'camera': 'low_angle', 'view': 'front',
+                'targets': {'product': [260, 680, 530, 800]},
+                'spatial': {
+                    'points': {'right_paw': {'kind': 'pet', 'visible': True},
+                               'floor_paw': {'kind': 'ground', 'visible': True},
+                               'hidden_paw': {'kind': 'pet', 'visible': False}},
+                    'contacts': [['right_paw', 'floor_paw']],
+                },
+                'scene_points': {'right_paw': {'pixel': [575, 790]}, 'floor_paw': {'pixel': [575, 790]}},
+            }
+            output = root / 'out'
+            lock = {'workflow': 'style', 'rules_version': '3.70', '_directory': root,
+                    '_style_scene_plans': {'S1': plan},
+                    'assets': {'guide': {'sha256': m.digest(png), 'path': str(reference), 'role': 'scene'}},
+                    'units': {'S1': {'route': 'reference', 'references': ['guide'],
+                                     'composition': {'frame': [1024, 1024], 'support': 'kitchen floor'}}}}
+            args = ['image25', 'edit', '--product-lock', str(root / 'lock.json'), '--unit', 'S1',
+                    '--task', str(root / 'task.md'), '--prompt-file', str(prompt), '--output-dir', str(output),
+                    '--image', str(reference)]
+            tools = str(Path(m.__file__).resolve().parents[1] / 'tools')
+            with patch.object(sys, 'path', [tools, *sys.path]), patch.object(sys, 'argv', args), \
+                 patch('check_set.lock_for_execution', return_value=lock), \
+                 patch('product_lock.style_scene_plan', return_value=plan), \
+                 patch.object(m, 'credential', return_value='secret-test'), \
+                 patch.object(m, 'request', return_value=(raw_response, 'req-clean')) as request, \
+                 contextlib.redirect_stdout(io.StringIO()):
+                m.main()
+            submitted_prompt = (output / 'prompt.txt').read_bytes()
+            self.assertIn(original_prompt.encode(), submitted_prompt)
+            self.assertIn(b'clean background', submitted_prompt)
+            self.assertIn(b'camera angle low_angle', submitted_prompt)
+            self.assertIn(b'kitchen floor', submitted_prompt)
+            self.assertIn(b'[260, 680, 530, 800]', submitted_prompt)
+            self.assertIn(b'right_paw at (575.0, 790.0)', submitted_prompt)
+            self.assertIn(b'right_paw in physical contact with floor_paw', submitted_prompt)
+            self.assertNotIn(b'hidden_paw', submitted_prompt)
+            self.assertIn(submitted_prompt, request.call_args.args[2])
+            log = json.loads((output / 'manifest.json').read_text(encoding='utf-8'))
+            self.assertEqual(log['prompt_sha256'], m.digest(submitted_prompt))
+            self.assertEqual(log['status'], 'PENDING_GEOMETRY_REVIEW')
+            self.assertEqual(log['output_role'], 'PLACEMENT_BACKGROUND')
+
     def test_401_does_not_echo_key_or_retry(self):
         error = urllib.error.HTTPError(m.BASE, 401, 'secret-test', {}, io.BytesIO(b'secret-test'))
         with patch.object(m.urllib.request, 'build_opener') as opener:
