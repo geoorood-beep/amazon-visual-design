@@ -106,6 +106,7 @@ def main():
         if name == 'edit':
             p.add_argument('--image', action='append', required=True)
             p.add_argument('--product-lock', type=Path, help='正式任务的产品锁定清单 JSON')
+            p.add_argument('--task', type=Path, help='3.67 正式任务的原始 UTA-TASK v2 任务单')
             p.add_argument('--unit', help='锁定清单中的图位 ID，与 --product-lock 同用')
     args = parser.parse_args()
     if args.command == 'configure':
@@ -145,11 +146,16 @@ def main():
             raise ValueError('本入口最多16张参考图')
         if bool(args.product_lock) != bool(args.unit):
             raise ValueError('--product-lock 与 --unit 必须一起提供')
+        if args.task and not args.product_lock:
+            raise ValueError('--task 须与 --product-lock 同用')
         if args.product_lock:
             sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-            from product_lock import check_inputs, check_submission, load_lock
+            from check_set import lock_for_execution
+            from product_lock import check_inputs, check_submission
+            from scene_geometry import validate_image_route
 
-            lock = load_lock(args.product_lock, workflow='style')
+            lock = lock_for_execution(args.product_lock, args.task, args.unit)
+            validate_image_route(lock.get('_style_scene_plans', {}).get(args.unit), 'reference_probe')
             approved_inputs = check_inputs(lock, args.unit, args.image)
             if lock['units'][args.unit]['route'] not in ('reference', 'product_composite'):
                 raise ValueError('此图位需要使用实拍素材或排版合成，不能提交生图')
@@ -171,6 +177,8 @@ def main():
                     utc=datetime.datetime.now(datetime.timezone.utc).isoformat(), qa='NOT_REVIEWED')
     if lock is not None:
         manifest.update(product_lock=str(args.product_lock.resolve()), product_lock_unit=args.unit)
+        if args.task:
+            manifest['task'] = str(args.task.resolve())
     def log():
         (output/'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2))
     (output/'prompt.txt').write_text(prompt)

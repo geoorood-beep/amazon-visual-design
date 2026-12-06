@@ -1,4 +1,6 @@
 """Exercise the formal review and delivery entry point with two real A+ images."""
+import contextlib
+import io
 import json
 import tempfile
 import unittest
@@ -8,6 +10,7 @@ from unittest.mock import patch
 import check_set
 import product_lock
 import review_form
+import scene_geometry
 
 
 class FormalStillDeliveryTest(unittest.TestCase):
@@ -105,6 +108,39 @@ class FormalStillDeliveryTest(unittest.TestCase):
         with self.assertRaisesRegex(check_set.TaskError, "必须提供 --product-lock"):
             self.build(lock=False)
         self.assertFalse(self.delivery.exists())
+
+    def test_formal_scene_requires_controlled_receipt_for_exact_candidate(self):
+        self.write_lock()
+        task = self.task_path.read_text(encoding="utf-8").replace(
+            "product_state: assembled", "product_state: assembled\nhuman_action: fills the bowl")
+        self.task_path.write_text(task, encoding="utf-8")
+        render_args = ["render", "--lock", str(self.lock_path), "--unit", "P1", "--out", str(self.root / "render"),
+                       "--verified-by", "worker"]
+        with patch("scene_geometry._run_worker") as blender:
+            for args, expected in ((render_args, "original --task"),
+                                   (render_args + ["--task", str(self.task_path)], "scene geometry plan")):
+                error = io.StringIO()
+                with contextlib.redirect_stderr(error), self.assertRaises(SystemExit):
+                    scene_geometry.main(args)
+                self.assertIn(expected, error.getvalue())
+            blender.assert_not_called()
+        with self.assertRaisesRegex(check_set.TaskError, "scene geometry plan"):
+            self.build()
+        self.assertFalse(self.delivery.exists())
+
+        data = json.loads(self.lock_path.read_text(encoding="utf-8"))
+        submission = data["units"]["P1"]["submission"]
+        submission["backend"] = "verified_ui"
+        self.lock_path.write_text(json.dumps(data), encoding="utf-8")
+        with patch("scene_geometry.validate_plan", return_value={"mode": "controlled_render"}):
+            with self.assertRaisesRegex(check_set.TaskError, "verified_runner receipt"):
+                self.build()
+            submission["backend"] = "verified_runner"
+            self.lock_path.write_text(json.dumps(data), encoding="utf-8")
+            with patch("scene_geometry.validate_result") as verify:
+                self.build()
+                self.assertEqual(verify.call_args.args[1:], ("P1", self.candidate.resolve()))
+                self.assertEqual(verify.call_args.kwargs, {"required": True})
 
 
 if __name__ == "__main__":

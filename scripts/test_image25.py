@@ -119,6 +119,56 @@ class ClientTests(unittest.TestCase):
             self.assertEqual(blocked['status'], 'BLOCKED')
             self.assertNotIn('product_lock_submission', blocked)
 
+    def test_current_formal_edit_blocks_scene_before_authentication_or_request(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            prompt = root / 'prompt.txt'
+            prompt.write_text('Fixture prompt', encoding='utf-8')
+            reference = root / 'reference.png'
+            reference.write_bytes(b'fixture')
+            task = root / 'task.md'
+            lock_path = root / 'lock.json'
+            output = root / 'out'
+            product = {'sku': 'SAMPLE-01', 'configuration': 'retail', 'baseline_version': 'b1'}
+            view = {'view': 'front', 'camera': 'eye_level', 'state': 'assembled'}
+            tools = str(Path(m.__file__).resolve().parents[1] / 'tools')
+            with patch.object(sys, 'path', [tools, *sys.path]), \
+                 patch('style_product.resolve_product_source', return_value=(None, 'verified-absence')), \
+                 patch.object(m, 'credential') as credential, patch.object(m, 'request') as request:
+                from product_lock import RULES_VERSION
+
+                version = RULES_VERSION['style']
+                lock = {
+                    'schema': 'uta-product-lock/v1', 'workflow': 'style', 'rules_version': version,
+                    **product, 'product_key': 'sample', 'baseline_approved_by': 'approver', 'producer': 'maker',
+                    'assets': {'geometry': {**product, **view, 'role': 'geometry', 'id': 'g', 'version': 'v1',
+                                            'path': str(reference), 'sha256': m.digest(reference.read_bytes())}},
+                    'required_checks': {'shape': {'role': 'geometry', 'required_visible': False}},
+                    'units': {'S1': {**view, 'route': 'reference', 'references': ['geometry'],
+                                     'checks': {'shape': {'required_visible': False, 'assets': ['geometry']}}}},
+                }
+                lock_path.write_text(json.dumps(lock), encoding='utf-8')
+                task.write_text(
+                    f'UTA-TASK v2\nproduct: sample\nproduct_lock: formal\nrules_version: {version}\ncards: 1\n'
+                    '=== cards/sample/S1_scene.md ===\n---\ncard_version: 2\nslot: S1\nproduct: sample\n'
+                    'product_view: front\ncamera: eye_level\nproduct_state: assembled\npet: golden retriever\n---\n',
+                    encoding='utf-8',
+                )
+                args = ['image25', 'edit', '--product-lock', str(lock_path), '--unit', 'S1',
+                        '--prompt-file', str(prompt), '--output-dir', str(output), '--image', str(reference)]
+                with patch.object(sys, 'argv', args), self.assertRaisesRegex(ValueError, '--task'):
+                    m.main()
+                task_args = args + ['--task', str(task)]
+                with patch.object(sys, 'argv', task_args), self.assertRaisesRegex(ValueError, 'scene geometry plan'):
+                    m.main()
+                with patch.object(sys, 'argv', task_args), \
+                     patch('scene_geometry.validate_plan', return_value={'mode': 'controlled_render'}), \
+                     self.assertRaisesRegex(ValueError, 'verified controlled render'):
+                    m.main()
+                credential.assert_not_called()
+                request.assert_not_called()
+                self.assertFalse(output.exists())
+
     def test_sizes(self):
         for size in ['2000x2000', '1600x2000', '1952x800', '1280x960']:
             m.validate_size(size)

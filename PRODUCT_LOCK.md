@@ -1,6 +1,6 @@
 # 两套流程共用的产品保真规范
 
-UTA Style 3.66 和 UTA Video 共用产品基准。图片的画幅、光影、版式和尺寸照 UTA Style。视频的创意、分镜确认、运动、声音和跨镜审核照 UTA Video。正式成品经过各仓库对应的验收入口。
+UTA Style 3.67 和 UTA Video 共用产品基准。图片的画幅、光影、版式和尺寸照 UTA Style。视频的创意、分镜确认、运动、声音和跨镜审核照 UTA Video。正式成品经过各仓库对应的验收入口。
 
 ## 一款一份批准基准
 
@@ -28,13 +28,15 @@ V03/V04 的任务机位写 `slight_down`。V06 写 `front`、`top_down` 并按�
 
 产品与手、人物、宠物或已知尺寸参照物同框的新场景，以及俯视、低机位广角、近距离接触、关键遮挡或紧裁切的图位，在生图前核对同场构图。沿用同一 SKU、配置和批准尺寸，把主体、参照物和支撑面放进同一相机的场景，再量投影宽高、接触位置和预计遮挡。尺寸缺项沿现有图位退回流程补核。[三维同场构图验证](https://github.com/geoorood-beep/utavideo/blob/main/PRODUCT_LOCK.md#三维同场构图验证)
 
-Style 在代表图试跑前用同场预画核对接触、尺寸和可见细节，随图位保留相机参数和量测结果。涉及 A+ 时按各端实际模块尺寸检查两套裁切。按共用方法选择符合本图位几何要求的制作路线，并在实际成图上复核同一组检查项。
+`reference` 路线的整场成品在有手、人物、宠物、俯视、低机位、近裁切或高风险广角时须走 `controlled_render`。用已知尺寸物体、关键遮挡或其他需要核准的尺度作为验收依据时，在图位写 `scene_geometry_required: true`。检查依据是原始任务单、图位和有序附件，版式模块的小格按图位各自处理。
 
-同场占位预画用于校准几何，正式签收以实际商用成品为准。
+1. 用 `python3 tools/scene_geometry.py plan --help` 查参数，从实际 `.blend` 场景生成计划。把返回的 `scene_geometry.plan` 写回原锁单，运行下方的正式 `check_set.py` 核对图位、产品基准和构图计划。
+2. 用 `python3 tools/scene_geometry.py render --task outputs/task.md --lock lock.json --unit S1 --out outputs/controlled --verified-by 核对人` 按原任务单和同一锁单渲染。将返回的 `scene_geometry.result` 和 `submission` 写回同一图位。签收会核对 `verified_runner` 回执、候选原图、相机和遮罩，并根据实际遮罩复算尺寸与指定部件。普通 Image25 参考生图用于此类图位的创意预览。
+3. 用实际商用图签收光影、接触、可读部件和产品状态。A+ 按两端模块实际尺寸分别复核裁切与成品。同场占位预画用于校准构图，正式交付仍看实际成品。
 
 ## 生成方式
 
-- `reference` 是按产品比例出图的默认路线。用批准尺寸、需要的机位图和配件原件实际传给生图工具。已有批准的同机位模型投影时也作为参考。整张生成包含产品的新画面，按本镜头重绘光影、接触和遮挡。产品原件及参考投影只用于生成和审核。该图位的锁单只登记参考，合成专用的 `source` 和 `product_layer` 留给约定合成的图位。需看清的部件在最终图上按原像素举证，审核员对照同一基准核对整机与部件比例、安装位置、标识、功能和场景尺度。
+- `reference` 用于整张新画面。普通生成按批准尺寸、机位图和配件原件出图。需要尺度闸门的图位按上方步骤生成受控渲染及量测证据。审核员对照同一基准检查最终图整机与部件比例、安装位置、标识、功能和场景尺度。需看清的部件用实际成品原像素举证。
 - `product_composite` 用于明确约定合成的图位。使用另行制作并审核的同机位商用产品层，资产填 `commercial_origin`。`method` 为 `render` 或 `generation`，`evidence` 引用独立的实际制作记录。复用已有商用产品层时沿用同版制作记录，并审核成品光影和遮挡。图片可用下方合成流程。视频另逐段核对跟踪、反光和运行状态。
 - `real_capture` 仅用于用户明确批准本次商用的独立实拍。该图位填 `commercial_capture_approval`，内含 `source_sha256`、`approved_by` 和引用实际授权的 `evidence`。触水、触发和状态切换难以自然呈现时，可先安排商用补拍再申请授权。
 - 视频 `no_product` 用于产品确实没有出镜的镜头。A+ `derived` 用于组合屏，以 `sources` 按顺序列出小格图位，并把最终摆版与各小格的批准文件一起签收。
@@ -51,11 +53,11 @@ Style 在代表图试跑前用同场预画核对接触、尺寸和可见细节�
 
 ### UTA Style 正式入口
 
-任务头写 `product_lock: formal` 和 `rules_version: 3.66`。检查和验收都用同一份原始任务和清单。
+任务头写 `product_lock: formal` 和 `rules_version: 3.67`。检查、生成和验收都用同一份原始任务和清单。已锁的 3.66 任务可继续按原版本完成。
 
 ```bash
 python3 tools/check_set.py --task outputs/task.md --product-lock lock.json --emit outputs/task_v1.md
-python3 scripts/image25.py edit --product-lock lock.json --unit S1 --prompt-file prompt.txt --image references/front.png --output-dir outputs/attempt
+python3 scripts/image25.py edit --task outputs/task.md --product-lock lock.json --unit S1 --prompt-file prompt.txt --image references/front.png --output-dir outputs/attempt
 python3 tools/review_form.py --task outputs/task.md --product-lock lock.json --report outputs/report.md --delivery-dir outputs/delivery
 ```
 

@@ -1,0 +1,501 @@
+"""Prepare, render and verify a locked still scene without calling an image API."""
+
+import argparse
+import hashlib
+import json
+import math
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+
+PLAN_SCHEMA = "uta-scene-plan/v1"
+RESULT_SCHEMA = "uta-scene-result/v1"
+RENDER_SCHEMA = "uta-blender-scene/v1"
+PREFLIGHT_SCHEMA = "uta-static-preflight/v1"
+CONTROLLED = "controlled_render"
+PROBE = "reference_probe"
+TOLERANCE = 0.06
+PRODUCT_ROUTES = {"reference"}
+RISK_CAMERAS = {"top_down", "overhead", "low_angle", "ultra_low", "ground_level", "wide_angle", "extreme_close"}
+FILE_HASH = re.compile(r"[0-9a-f]{64}")
+OBJECT_KEY = re.compile(r"[a-zA-Z0-9_.-]{1,64}")
+MAX_MASK_PIXELS = 20_000_000
+
+
+class GeometryError(ValueError):
+    """The scene has missing, mismatched or out-of-tolerance geometry evidence."""
+
+
+def _require(condition, message):
+    if not condition:
+        raise GeometryError(message)
+
+
+def _object(value, label):
+    _require(isinstance(value, dict), f"{label}: expected an object")
+    return value
+
+
+def _text(value, label):
+    _require(isinstance(value, str) and bool(value.strip()), f"{label}: missing text")
+    return value
+
+
+def _sha(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _reference(path):
+    path = Path(path).resolve()
+    return {"path": str(path), "sha256": _sha(path)}
+
+
+def _file(directory, entry, label):
+    entry = _object(entry, label)
+    declared = entry.get("sha256")
+    path = (Path(directory) / _text(entry.get("path"), label)).resolve()
+    _require(isinstance(declared, str) and FILE_HASH.fullmatch(declared), f"{label}: invalid SHA-256")
+    _require(path.is_file() and path.stat().st_size and _sha(path) == declared,
+             f"{label}: file missing, empty or changed")
+    return path
+
+
+def _json(path):
+    try:
+        return _object(json.loads(Path(path).read_bytes()), str(path))
+    except (ValueError, OSError) as exc:
+        raise GeometryError(f"{path}: invalid JSON ({exc})") from exc
+
+
+def _json_reference(directory, entry, label):
+    path = _file(directory, entry, label)
+    return _json(path), path.parent
+
+
+def _frame(value):
+    _require(isinstance(value, list) and len(value) == 2 and
+             all(type(n) is int and n > 0 for n in value) and value[0] * value[1] <= MAX_MASK_PIXELS,
+             "invalid scene frame")
+    return tuple(value)
+
+
+def _dimensions(value):
+    _require(isinstance(value, list) and len(value) == 3 and
+             all(type(n) in (int, float) and math.isfinite(n) and n > 0 for n in value),
+             "require positive left-right, front-back and height in mm")
+    return value
+
+
+def _nearly_equal_sizes(expected, observed):
+    return all(abs(found / wanted - 1) <= TOLERANCE for wanted, found in zip(expected, observed))
+
+
+def _name_list(value, description):
+    _require(isinstance(value, list) and bool(value) and
+             all(isinstance(n, str) and n.strip() for n in value) and len(value) == len(set(value)),
+             f"{description}: require distinct object names")
+    return value
+
+
+def requires_scene_geometry(unit, assets):
+    """Apply the metric gate to generated product scenes, not approved captures."""
+    if unit.get("route") not in PRODUCT_ROUTES:
+        return False
+    return (unit.get("scene_geometry_required") is True or "scene_geometry" in unit or
+            unit.get("scene_context") == "scene" or unit.get("camera") in RISK_CAMERAS or
+            any(assets.get(key, {}).get("role") == "scene" for key in unit.get("references", ())))
+
+
+def _validate_target_map(targets, frame):
+    targets = _object(targets, "scene targets")
+    _require("product" in targets, "scene targets require a product silhouette")
+    for key, bounds in targets.items():
+        _require(isinstance(key, str) and OBJECT_KEY.fullmatch(key), "invalid scene target name")
+        if bounds is None:
+            _require(key != "product", "product silhouette cannot be hidden")
+            continue
+        _require(isinstance(bounds, list) and len(bounds) == 4 and
+                 all(type(n) is int for n in bounds), f"{key}: invalid projected bounds")
+        x0, y0, x1, y1 = bounds
+        _require(0 <= x0 < x1 <= frame[0] and 0 <= y0 < y1 <= frame[1],
+                 f"{key}: projected bounds leave the frame")
+    return targets
+
+
+def _ordered_inputs(data, unit_id):
+    unit = data["units"][unit_id]
+    return [
+        {"id": key, **_reference(_file(data["_directory"], data["assets"][key], f"{unit_id}/{key}"))}
+        for key in unit.get("references", ())
+    ]
+
+
+def validate_plan(data, unit_id, required=False):
+    """Verify source scene, target masks and exact product/task identity before creating a still."""
+    unit = data["units"][unit_id]
+    envelope = unit.get("scene_geometry")
+    needed = required or requires_scene_geometry(unit, data.get("assets", {}))
+    if envelope is None:
+        _require(not needed, f"{unit_id}: a locked scene geometry plan is required before generation")
+        return None
+    envelope = _object(envelope, f"{unit_id}.scene_geometry")
+    plan_ref = envelope.get("plan")
+    plan, directory = _json_reference(data["_directory"], plan_ref, "scene plan")
+    _require(plan.get("schema") == PLAN_SCHEMA, "unsupported scene plan schema")
+    identity = {"sku": data.get("sku"), "configuration": data.get("configuration"),
+                "baseline_version": data.get("baseline_version"), "unit": unit_id,
+                "view": unit.get("view"), "camera": unit.get("camera")}
+    for key, want in identity.items():
+        _require(isinstance(want, str) and want and plan.get(key) == want,
+                 f"{unit_id}: scene plan {key} differs from the product lock")
+    mode = plan.get("mode")
+    _require(mode in {CONTROLLED, PROBE}, "unknown scene geometry mode")
+    frame = _frame(plan.get("frame"))
+    dimensions = _dimensions(plan.get("dimensions_mm"))
+    approved = data.get("_catalog_dimensions_mm")
+    if isinstance(approved, dict) and "assembled" in approved:
+        _require(dimensions == _dimensions(approved["assembled"]),
+                 f"{unit_id}: scene plan dimensions differ from approved catalog")
+    _validate_target_map(plan.get("targets"), frame)
+    if mode == CONTROLLED:
+        scene = _file(directory, plan.get("scene"), "locked Blender scene")
+        _require(scene.suffix.lower() == ".blend", "controlled render requires a Blender scene")
+        _text(plan.get("camera_name"), "render camera")
+        _name_list(plan.get("product_objects"), "visible product object selection")
+        parts = _object(plan.get("parts"), "selected component objects")
+        _require(set(parts) == set(plan["targets"]) - {"product"}, "component selection differs from scene targets")
+        for key, values in parts.items():
+            _name_list(values, key)
+        projection, where = _json_reference(directory, plan.get("projection"), "pre-rendered geometry evidence")
+        _check_worker(plan, projection, where, "plan")
+        _require(_measure_masks(projection, where, frame) == plan["targets"],
+                 f"{unit_id}: scene target bounds differ from planned geometry masks")
+        expected_inputs = _ordered_inputs(data, unit_id)
+        _require(plan.get("inputs") == expected_inputs,
+                 f"{unit_id}: scene sources differ from the approved image order or bytes")
+        sources = plan["sources"]
+        _require(sources[:len(expected_inputs)] == expected_inputs, "locked image references are missing from scene sources")
+    return plan
+
+
+def validate_image_route(plan, actual_mode):
+    """An ordinary image-reference submission cannot satisfy a formal geometry plan."""
+    if plan is not None:
+        _require(plan.get("mode") == CONTROLLED and actual_mode == CONTROLLED,
+                 "formal scene geometry needs a verified controlled render; use ordinary reference generation as a preview")
+
+
+def _mask_bounds(path, frame):
+    """Tight bounding box of a binary, top-down P5 mask without extra packages."""
+    payload = path.read_bytes()
+    header = f"P5\n{frame[0]} {frame[1]}\n255\n".encode()
+    _require(payload.startswith(header) and len(payload) == len(header) + frame[0] * frame[1],
+             f"{path.name}: invalid shape or raster bytes for P5 mask")
+    values = payload[len(header):]
+    _require(values.count(0) + values.count(255) == len(values), f"{path.name}: non-binary mask")
+    width = frame[0]
+    left, top, right, bottom = width, frame[1], 0, 0
+    for y, offset in enumerate(range(0, len(values), width)):
+        row = values[offset:offset + width]
+        first = row.find(b"\xff")
+        if first >= 0:
+            left = min(left, first)
+            top = min(top, y)
+            right = max(right, row.rfind(b"\xff") + 1)
+            bottom = y + 1
+    return None if bottom == 0 else [left, top, right, bottom]
+
+
+def _measure_masks(record, directory, frame):
+    masks = _object(record.get("masks"), "Blender visibility masks")
+    return {key: _mask_bounds(_file(directory, entry, key), frame) for key, entry in masks.items()}
+
+
+def _width(bounds):
+    return bounds[2] - bounds[0]
+
+
+def _height(bounds):
+    return bounds[3] - bounds[1]
+
+
+def _check_worker(plan, record, directory, phase):
+    _require(record.get("schema") == RENDER_SCHEMA and record.get("phase") == phase,
+             "unexpected Blender geometry evidence phase")
+    _require(record.get("scene_sha256") == plan["scene"]["sha256"] and
+             record.get("camera") == plan["camera_name"] and record.get("frame") == plan["frame"],
+             "Blender scene, camera or frame differs from the plan")
+    _require(record.get("product_objects") == plan["product_objects"] and
+             record.get("parts", {}) == plan["parts"], "Blender object selection differs from the plan")
+    _require(_nearly_equal_sizes(plan["dimensions_mm"], _dimensions(record.get("product_dimensions_mm"))),
+             "Blender product assembly dimensions exceed ±6% of the reference dimensions")
+    actual = record.get("sources")
+    _require(isinstance(actual, list), "missing bound Blender input references")
+    declared = []
+    for entry in actual:
+        path = _file(directory, entry, "Blender scene source")
+        declared.append({"id": _text(entry.get("id"), "Blender source asset key"), **_reference(path)})
+    _require(declared == plan.get("sources"), "Blender source records differ from the plan")
+    if declared:
+        _require(record.get("source_binding") == "scene-declaration-matched",
+                 "source files must be bound to the saved scene, not merely supplied with the command")
+    _require((record.get("artifact") is None) == (phase == "plan"), "unexpected Blender render artifact")
+
+
+def validate_preflight(data, unit_id, plan, ref, required=False):
+    if ref is None:
+        _require(not required, f"{unit_id}: static preflight receipt is required before rendering")
+        return None
+    record, _ = _json_reference(data["_directory"], ref, "static preflight")
+    expected = {"schema": PREFLIGHT_SCHEMA, "workflow": data.get("workflow"), "unit": unit_id,
+                "sku": plan["sku"], "configuration": plan["configuration"],
+                "baseline_version": plan["baseline_version"], "mode": CONTROLLED,
+                "plan_sha256": data["units"][unit_id]["scene_geometry"]["plan"]["sha256"],
+                "inputs": [{"path": row["path"], "sha256": row["sha256"]} for row in plan["inputs"]]}
+    _require(all(record.get(key) == value for key, value in expected.items()),
+             f"{unit_id}: static preflight does not match this shot, plan or actual inputs")
+    return record
+
+
+def _artifact_reference(data, artifact):
+    if isinstance(artifact, dict):
+        return _file(data["_directory"], artifact, "still output")
+    _require(isinstance(artifact, (str, Path)), "missing still output")
+    path = (Path(data["_directory"]) / artifact).resolve()
+    _require(path.is_file() and path.stat().st_size, "still output does not exist")
+    return path
+
+
+def validate_result(data, unit_id, artifact, required=False):
+    """Verify the actual render and independently calculate deviation from visibility masks."""
+    plan = validate_plan(data, unit_id, required)
+    if plan is None:
+        return None
+    validate_image_route(plan, plan["mode"])
+    envelope = data["units"][unit_id]["scene_geometry"]
+    result, directory = _json_reference(data["_directory"], envelope.get("result"), "scene geometry result")
+    _require(result.get("schema") == RESULT_SCHEMA and result.get("plan_sha256") == envelope["plan"]["sha256"],
+             f"{unit_id}: geometry result is for a different plan")
+    candidate = _artifact_reference(data, artifact)
+    evidenced = _file(directory, result.get("artifact"), "geometry-tested output")
+    _require(_sha(candidate) == _sha(evidenced), f"{unit_id}: geometry evidence is for a different image")
+    record, where = _json_reference(directory, result.get("renderer"), "actual Blender render evidence")
+    _check_worker(plan, record, where, "render")
+    frame = _frame(plan["frame"])
+    _require(record["artifact"]["sha256"] == result["artifact"]["sha256"],
+             f"{unit_id}: render and geometry output hashes differ")
+    _file(where, record["artifact"], "recorded Blender output")
+    with candidate.open("rb") as stream:
+        header = stream.read(24)
+    _require(header.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR")
+             and tuple(int.from_bytes(header[i:i + 4], "big") for i in (16, 20)) == frame,
+             f"{unit_id}: final PNG dimensions differ from the render frame")
+    measured = _measure_masks(record, where, frame)
+    targets = plan["targets"]
+    _require(set(measured) == set(targets) and measured["product"] is not None, "missing render masks")
+    wanted, actual = targets["product"], measured["product"]
+    width_error = _width(actual) / _width(wanted) - 1
+    _require(abs(width_error) <= TOLERANCE + 1e-10, f"{unit_id}: product width error {width_error:+.2%} exceeds ±6%")
+    # Prevent a correctly sized product from being silently shifted or cropped.
+    for index in range(4):
+        _require(abs(actual[index] - wanted[index]) <= frame[index % 2] * TOLERANCE,
+                 f"{unit_id}: product placement differs from the camera plan")
+    part_errors = {}
+    for key in targets.keys() - {"product"}:
+        t, a = targets[key], measured[key]
+        _require((t is None) == (a is None), f"{unit_id}/{key}: visibility differs from the planned occlusion")
+        if t is None:
+            part_errors[key] = None
+            continue
+        axes = {}
+        for axis, span in (("width", _width), ("height", _height)):
+            expected_ratio, actual_ratio = span(t) / span(wanted), span(a) / span(actual)
+            error = actual_ratio / expected_ratio - 1
+            _require(abs(error) <= TOLERANCE + 1e-10,
+                     f"{unit_id}/{key}: relative {axis} error {error:+.2%} exceeds ±6%")
+            axes[axis] = round(error * 100, 4)
+        part_errors[key] = axes
+    preflight = result.get("preflight")
+    validate_preflight(data, unit_id, plan, preflight, required=data.get("workflow") == "video")
+    return {"width_error_pct": round(width_error * 100, 4), "parts": part_errors, "preflight": preflight}
+
+
+def _write_json(path, record):
+    with path.open("x", encoding="utf-8") as stream:
+        json.dump(record, stream, ensure_ascii=False, indent=2)
+        stream.write("\n")
+    return _reference(path)
+
+
+def _keyed(items, label):
+    result = {}
+    for entry in items:
+        key, separator, value = entry.partition("=")
+        _require(separator and OBJECT_KEY.fullmatch(key) and value and key not in result,
+                 f"{label}: expected a distinct name=value pair")
+        result[key] = value
+    return result
+
+
+def _blender(value):
+    choices = [value] if value else [shutil.which("blender"), "/Applications/Blender.app/Contents/MacOS/Blender",
+                                     str(Path.home() / "Applications/Blender.app/Contents/MacOS/Blender")]
+    for item in choices:
+        if item:
+            found = shutil.which(item)
+            if found:
+                return found
+    raise GeometryError("Blender executable not found; provide --blender")
+
+
+def _run_worker(args, plan, phase):
+    worker = Path(__file__).with_name("controlled_blender.py")
+    _require(worker.is_file(), "the repository Blender worker is missing")
+    # A .blend file should never execute embedded scripts during the render.
+    command = [_blender(args.blender), "--background", "--factory-startup", "--disable-autoexec",
+               plan["scene"]["path"], "--python-exit-code", "73", "--python", str(worker), "--",
+               "--phase", phase, "--camera", plan["camera_name"], "--out", str(args.out.resolve())]
+    if plan.get("product_collection"):
+        command.extend(("--product-collection", plan["product_collection"]))
+    else:
+        for obj in plan["product_objects"]:
+            command.extend(("--product-object", obj))
+    for key, parts in plan["parts"].items():
+        command.extend(("--part", f"{key}={','.join(parts)}"))
+    if plan.get("product_frame"):
+        command.extend(("--product-frame", plan["product_frame"]))
+    for entry in plan["sources"]:
+        command.extend(("--source", f'{entry["id"]}={entry["path"]}'))
+    if getattr(args, "samples", None):
+        command.extend(("--samples", str(args.samples)))
+    _require(not args.out.exists(), "choose a new scene output directory")
+    run = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if run.returncode:
+        tail = "\n".join(run.stdout.splitlines()[-15:])
+        raise GeometryError(f"Blender {phase} failed ({run.returncode}):\n{tail}")
+    path = args.out.resolve() / "render-evidence.json"
+    return _json(path), path
+
+
+def _load_cli_data(path):
+    path = path.resolve()
+    data = _json(path)
+    _require(data.get("workflow") in {"style", "video"}, "expected a UTA Style or UTA Video lock")
+    _object(data.get("units"), "lock units")
+    _object(data.get("assets"), "lock assets")
+    data["_directory"] = str(path.parent)
+    return data
+
+
+def _unit_args(args):
+    data = _load_cli_data(args.lock)
+    unit = _object(data["units"].get(args.unit), args.unit)
+    _require(unit.get("route") in PRODUCT_ROUTES, "this tool renders a whole product scene on the reference route")
+    return data, unit
+
+
+def _prepare(args):
+    data, unit = _unit_args(args)
+    scene = args.scene.resolve()
+    _require(scene.is_file() and scene.suffix.lower() == ".blend", "select an existing .blend scene")
+    part_objects = {key: sorted(value.split(",")) for key, value in _keyed(args.part, "part").items()}
+    product_objects = sorted(_name_list(args.product_object, "product objects")) if args.product_object else []
+    inputs = _ordered_inputs(data, args.unit)
+    extras = _keyed(args.source, "source")
+    _require(not set(extras) & {row["id"] for row in inputs}, "extra source IDs overlap the locked image IDs")
+    sources = inputs + [{"id": key, **_reference(value)} for key, value in extras.items()]
+    plan = {"schema": PLAN_SCHEMA, "sku": data["sku"], "configuration": data["configuration"],
+            "baseline_version": data["baseline_version"], "unit": args.unit, "view": unit["view"],
+            "camera": unit["camera"], "camera_name": args.camera_name, "mode": CONTROLLED,
+            "dimensions_mm": _dimensions(args.dimensions_mm), "scene": _reference(scene),
+            "product_objects": product_objects, "parts": part_objects, "inputs": inputs,
+            "sources": sources}
+    if args.product_frame:
+        plan["product_frame"] = args.product_frame
+    if args.product_collection:
+        plan["product_collection"] = args.product_collection
+    report, path = _run_worker(args, plan, "plan")
+    plan["product_objects"] = report["product_objects"]
+    plan.pop("product_collection", None)
+    plan["frame"] = report["frame"]
+    _check_worker(plan, report, path.parent, "plan")
+    plan["targets"] = _measure_masks(report, path.parent, _frame(plan["frame"]))
+    _validate_target_map(plan["targets"], tuple(plan["frame"]))
+    _require(set(plan["targets"]) == {"product", *part_objects}, "planned masks differ from selected objects")
+    plan["projection"] = _reference(path)
+    reference = _write_json(path.parent / "scene-plan.json", plan)
+    unit["scene_geometry"] = {"plan": reference}
+    validate_plan(data, args.unit, required=True)
+    return {"scene_geometry": unit["scene_geometry"], "targets": plan["targets"]}
+
+
+def _render(args):
+    data, unit = _unit_args(args)
+    if data["workflow"] == "style" and data.get("rules_version") == "3.67":
+        _require(args.task is not None, "Style 3.67 controlled output requires the original --task")
+        try:
+            from check_set import lock_for_execution
+            data = lock_for_execution(args.lock, args.task, args.unit)
+        except (ImportError, ValueError) as exc:
+            raise GeometryError(f"Style formal preflight failed: {exc}") from exc
+        _require(isinstance(data, dict), "an original formal Style task is required")
+        unit = data["units"][args.unit]
+    plan = validate_plan(data, args.unit, required=True)
+    validate_image_route(plan, CONTROLLED)
+    receipt = _reference(args.preflight) if args.preflight else None
+    validate_preflight(data, args.unit, plan, receipt, required=data["workflow"] == "video")
+    worker, path = _run_worker(args, plan, "render")
+    _check_worker(plan, worker, path.parent, "render")
+    artifact = _reference(_file(path.parent, worker.get("artifact"), "Blender still"))
+    result = {"schema": RESULT_SCHEMA, "plan_sha256": unit["scene_geometry"]["plan"]["sha256"],
+              "renderer": _reference(path), "artifact": artifact, "preflight": receipt}
+    result_ref = _write_json(path.parent / "scene-result.json", result)
+    unit["scene_geometry"]["result"] = result_ref
+    metrics = validate_result(data, args.unit, artifact, required=True)
+    submission = {"backend": "verified_runner", "id": result_ref["sha256"], "verified_by": args.verified_by,
+                  "evidence": result_ref, "output": artifact,
+                  "inputs": [{"path": row["path"], "sha256": row["sha256"]} for row in plan["inputs"]]}
+    if receipt:
+        submission["scene_geometry"] = {"mode": CONTROLLED, "plan_sha256": result["plan_sha256"],
+                                        "preflight": receipt}
+    return {"scene_geometry": unit["scene_geometry"], "submission": submission, "metrics": metrics}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    modes = parser.add_subparsers(dest="command", required=True)
+    for name in ("plan", "render"):
+        sub = modes.add_parser(name)
+        sub.add_argument("--lock", required=True, type=Path)
+        sub.add_argument("--unit", required=True)
+        sub.add_argument("--out", required=True, type=Path, help="new directory for the evidence and still")
+        sub.add_argument("--blender")
+        if name == "plan":
+            sub.add_argument("--scene", required=True, type=Path)
+            sub.add_argument("--camera-name", required=True)
+            sub.add_argument("--dimensions-mm", type=float, nargs=3, required=True)
+            selection = sub.add_mutually_exclusive_group(required=True)
+            selection.add_argument("--product-object", action="append")
+            selection.add_argument("--product-collection")
+            sub.add_argument("--product-frame")
+            sub.add_argument("--part", action="append", default=[])
+            sub.add_argument("--source", action="append", default=[], help="local CAD or other source as ID=PATH")
+        else:
+            sub.add_argument("--preflight", type=Path)
+            sub.add_argument("--task", type=Path, help="original UTA Style 3.67 formal task")
+            sub.add_argument("--verified-by", required=True)
+            sub.add_argument("--samples", type=int)
+    args = parser.parse_args(argv)
+    try:
+        output = _prepare(args) if args.command == "plan" else _render(args)
+    except (GeometryError, OSError, KeyError) as exc:
+        parser.exit(1, f"Geometry check failed: {exc}\n")
+    print(json.dumps(output, ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

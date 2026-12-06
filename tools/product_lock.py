@@ -7,7 +7,8 @@ import sys
 from pathlib import Path
 
 SCHEMA = "uta-product-lock/v1"
-RULES_VERSION = {"style": "3.66", "video": "1.25"}
+RULES_VERSION = {"style": "3.67", "video": "1.25"}
+STYLE_RULE_VERSIONS = (RULES_VERSION["style"], "3.66")
 PRODUCT_ROLES = {"geometry", "detail", "state", "product_layer", "capture"}
 ALL_ROLES = PRODUCT_ROLES | {"style", "scene"}
 REFERENCE_ROLES = {"geometry", "detail", "state", "capture"}
@@ -201,7 +202,10 @@ def load_lock(path, *, workflow, rules_version=None, sku=None, product_key=None)
     data = _dict(json.loads(path.read_text(encoding="utf-8")), "product lock")
     if data.get("schema") != SCHEMA or workflow not in RULES_VERSION or data.get("workflow") != workflow:
         raise LockError("unsupported lock schema or workflow")
-    if data.get("rules_version") != (rules_version or RULES_VERSION[workflow]):
+    versions = STYLE_RULE_VERSIONS if workflow == "style" else (RULES_VERSION[workflow],)
+    if rules_version is not None:
+        versions = (rules_version,) if rules_version in versions else ()
+    if data.get("rules_version") not in versions:
         raise LockError("product lock has a different rules version")
     for key in ("sku", "configuration", "baseline_version", "baseline_approved_by", "producer"):
         _text(data.get(key), key)
@@ -240,6 +244,8 @@ def load_lock(path, *, workflow, rules_version=None, sku=None, product_key=None)
             raise LockError(str(exc)) from exc
     library = data.get("_style_library") if workflow == "style" else None
     data["_catalog_reference_hashes"] = library.reference_hashes if library is not None else set()
+    if library is not None:
+        data["_catalog_dimensions_mm"] = library.dimensions_mm
     for name, unit in units.items():
         if unit["route"] in {"real_capture", "product_composite"}:
             check_commercial_output(data, data["assets"][unit["source"]], unit=name)
@@ -250,6 +256,35 @@ def _unit(data, name):
     if name not in data["units"]:
         raise LockError(f"{name}: missing product lock unit")
     return data["units"][name]
+
+
+def style_scene_plan(data, name):
+    """Check the plan for a current formal generated scene, when required."""
+    if data["workflow"] != "style" or data["rules_version"] != RULES_VERSION["style"]:
+        return None
+    unit = _unit(data, name)
+    if unit["route"] != "reference":
+        return None
+    from scene_geometry import GeometryError, requires_scene_geometry, validate_image_route, validate_plan
+
+    required = (name in data.get("_style_scene_units", ()) or
+                requires_scene_geometry(unit, data["assets"]))
+    try:
+        plan = validate_plan(data, name, required=required)
+        if plan is not None:
+            validate_image_route(plan, "controlled_render")
+    except GeometryError as exc:
+        raise LockError(str(exc)) from exc
+    return plan
+
+
+def _check_scene_result(data, unit, artifact):
+    from scene_geometry import GeometryError, validate_result
+
+    try:
+        validate_result(data, unit, artifact, required=True)
+    except GeometryError as exc:
+        raise LockError(str(exc)) from exc
 
 
 def check_inputs(data, unit, paths, *, extra_inputs=()):
@@ -272,6 +307,10 @@ def check_submission(data, unit, receipt, *, extra_inputs=()):
     backend = receipt.get("backend")
     if backend not in BACKENDS:
         raise LockError(f"{unit}: unknown submission backend")
+    row = _unit(data, unit)
+    scene_plan = style_scene_plan(data, unit)
+    if scene_plan is not None and backend != "verified_runner":
+        raise LockError(f"{unit}: controlled scene needs a verified_runner receipt")
     _text(receipt.get("id"), f"{unit}.submission.id")
     if backend in {"verified_ui", "verified_runner"}:
         _text(receipt.get("verified_by"), f"{unit}.submission.verified_by")
@@ -279,8 +318,9 @@ def check_submission(data, unit, receipt, *, extra_inputs=()):
     listed = _list(receipt.get("inputs"), f"{unit}.submission.inputs")
     check_inputs(data, unit, [check_file(data, item) for item in listed], extra_inputs=extra_inputs)
     output = check_commercial_output(data, receipt.get("output"), unit=unit)
+    if scene_plan is not None:
+        _check_scene_result(data, unit, output)
     if backend == "direct_asset":
-        row = _unit(data, unit)
         if row["route"] != "real_capture" or output != check_file(data, data["assets"][row["source"]]):
             raise LockError(f"{unit}: direct asset must be the registered real capture")
     return output

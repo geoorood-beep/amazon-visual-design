@@ -1,6 +1,6 @@
 # 亚马逊美工设计
 
-规则版本 **3.66**（2026-12-06）。这个仓库保存 Amazon 主图、副图和 A+ 的出图指引、产品事实、参考图索引和图位卡。
+规则版本 **3.67**（2026-12-06）。这个仓库保存 Amazon 主图、副图和 A+ 的出图指引、产品事实、参考图索引和图位卡。
 
 开工只从 GitHub 主分支读取 **[UTA Style 统一短入口](UTA_STYLE_START.md)**，按图位和角色读 [UTA_STYLE.md](UTA_STYLE.md) 的对应详则。正式任务按 [产品保真与交付](PRODUCT_LOCK.md) 核对基准版本和实际成品。
 
@@ -113,6 +113,6 @@ python -m unittest discover -s tools -p "test_*.py"
 
 ## 其他工具
 
-`tools/` 里另有 2.x 版留下的 `grade_check.py`、`composite_water_clarity.c`、`upscale_2x.swift`，以及 `scripts/image25.py`。它们不在现在的出图流程里：明暗数值不再作为验收门槛，放大图不作为交付物。保留备用。
+固定模型入口 `scripts/image25.py` 按[正式出图入口](PRODUCT_LOCK.md#uta-style-正式入口)使用。高风险整场由 `tools/scene_geometry.py` 生成受控渲染和量测证据。2.x 的灰度检查、局部补图和放大工具留作旧版参考。
 
 参考图用于理解构图和信息层级，不代表本品结构，也不附带第三方品牌素材的商业再利用授权。版本变化见 [CHANGELOG.md](CHANGELOG.md)。

@@ -28,10 +28,11 @@ import os
 import re
 import sys
 
+from product_lock import LockError, RULES_VERSION, STYLE_RULE_VERSIONS, load_lock, style_scene_plan
 from usage_model import load_usage, requirement
 import style_product
 
-VERSION = "3.66"
+VERSION = RULES_VERSION["style"]
 PRODUCT_LOCK_VERSION = VERSION
 
 V2_IMAGE_FIELDS = ["shot_size", "product_view", "focus", "interaction",
@@ -146,6 +147,8 @@ NEEDS_STRUCTURE = {"xray", "cutaway", "exploded", "flow_path", "glow_xray", "mot
 DEFAULT_ACCENT = "soft blue"
 LENSES = ["standard", "wide_close", "ground_level", "action_freeze", "peek_frame", "pet_pov", "hero_low",
           "surface_wide", "reach_in", "hero_wide"]
+SCALE_SENSITIVE_LENSES = {"wide_close", "ground_level", "pet_pov", "hero_low",
+                          "surface_wide", "reach_in", "hero_wide"}
 # lens -> (shot sizes, cameras) it may be used with (1.17)
 LENS_RULES = {
     "surface_wide": (("close", "extreme_close"), ("eye_level", "low_angle")),
@@ -1804,20 +1807,20 @@ def compile_card(card, pools=None):
     return out
 
 
-def emit_task(path, product, cards, pools=None, formal=False):
+def emit_task(path, product, cards, pools=None, formal_version=None):
     lines = ["UTA-TASK v1", "product: %s" % product, "cards: %d" % len(cards)]
     sku = (pools or {}).get("sku")
     library = (pools or {}).get("product_library")
     if sku:
         lines.append(f"sku: {sku}")
-    if formal:
+    if formal_version:
         lines.append("product_lock: formal")
-        lines.append("rules_version: %s" % PRODUCT_LOCK_VERSION)
+        lines.append("rules_version: %s" % formal_version)
     lines.append("")
     for c in cards:
         lines.append("=== %s ===" % c.path)
         lines.append("---")
-        if formal:
+        if formal_version:
             lines.append("product_lock: formal")
         if sku:
             lines.append(f"sku: {sku}")
@@ -1859,7 +1862,17 @@ def task_text_from(text):
     return text
 
 
-def formal_product_lock(version, header, cards, lock_path=None):
+def card_needs_scene_geometry(card):
+    return card.is_image and (
+        any(not card.is_none(key) for key in ("pet", "pet_action", "human_action", "person_id"))
+        or INTERACTIONS.get(card.f("interaction")) in {"pet", "human"}
+        or card.f("camera") in OVERHEAD | {"low_angle"}
+        or card.f("lens") in SCALE_SENSITIVE_LENSES
+        or card.f("shot_size") in CLOSE_SHOTS
+    )
+
+
+def formal_product_lock(version, header, cards, lock_path=None, *, execution_unit=None):
     """Tie a formal product lock to the SKU, complete card set, and original camera fields."""
     mode = header.get("product_lock", "preview")
     if mode not in ("preview", "formal"):
@@ -1870,12 +1883,14 @@ def formal_product_lock(version, header, cards, lock_path=None):
         return None
     if version != 2:
         raise TaskError("正式产品锁定需要原始 UTA-TASK v2 任务单")
-    if header.get("rules_version") != PRODUCT_LOCK_VERSION:
+    rules_version = header.get("rules_version")
+    if rules_version not in STYLE_RULE_VERSIONS:
         raise TaskError("正式任务头必须写 rules_version: %s" % PRODUCT_LOCK_VERSION)
-    from product_lock import LockError, load_lock
+    if rules_version == PRODUCT_LOCK_VERSION and mode != "formal":
+        raise TaskError("正式任务头必须写 product_lock: formal")
 
     try:
-        lock = load_lock(lock_path, workflow="style", rules_version=PRODUCT_LOCK_VERSION,
+        lock = load_lock(lock_path, workflow="style", rules_version=rules_version,
                          product_key=header["product"], sku=header.get("sku"))
     except (LockError, OSError, json.JSONDecodeError) as exc:
         raise TaskError(str(exc)) from exc
@@ -1886,6 +1901,8 @@ def formal_product_lock(version, header, cards, lock_path=None):
     if missing or extra:
         raise TaskError("正式产品锁定图位范围与任务不一致，缺少 %s，多出 %s" % (
             ", ".join(sorted(missing)) or "无", ", ".join(sorted(extra)) or "无"))
+    lock["_style_scene_units"] = {card.slot for card in cards if card_needs_scene_geometry(card)}
+    lock["_style_scene_plans"] = {}
     for card in cards:
         unit = units[card.slot]
         if card.f("product") != header["product"]:
@@ -1903,8 +1920,16 @@ def formal_product_lock(version, header, cards, lock_path=None):
         for name, value in fields.items():
             if unit.get(name) != value:
                 raise TaskError("%s 锁定清单 %s=%s 与任务 %s 不同" % (card.slot, name, unit.get(name), value))
-        if ((card.kind == "main" or card.f("shot_size") in CLOSE_SHOTS) and unit["route"] == "reference"):
-            raise TaskError("%s 的主图或近景须使用产品合成层或实拍" % card.slot)
+        if execution_unit is None or card.slot == execution_unit:
+            try:
+                scene_plan = style_scene_plan(lock, card.slot)
+            except LockError as exc:
+                raise TaskError(str(exc)) from exc
+            if scene_plan is not None:
+                lock["_style_scene_plans"][card.slot] = scene_plan
+            if (unit["route"] == "reference" and
+                    (card.kind == "main" or (card.f("shot_size") in CLOSE_SHOTS and scene_plan is None))):
+                raise TaskError("%s 的主图或无受控构图方案的近景须使用产品合成层或实拍" % card.slot)
         if ref := style_product.reference_parts(product_ref_path(card)):
             sku, asset_id = ref
             if sku != lock["sku"] or not any(lock["assets"][asset]["id"] == asset_id for asset in unit["references"]):
@@ -1912,6 +1937,19 @@ def formal_product_lock(version, header, cards, lock_path=None):
     for field in ("configuration", "baseline_version"):
         if field in header and header[field] != lock[field]:
             raise TaskError(f"{field} differs from the formal product lock")
+    return lock
+
+
+def lock_for_execution(lock_path, task_path, unit):
+    """Use the same original cards to infer risk at execution and delivery."""
+    if task_path is not None:
+        try:
+            return formal_product_lock(*parse_task(read_text(task_path)), lock_path, execution_unit=unit)
+        except TaskError as exc:
+            raise LockError(str(exc)) from exc
+    lock = load_lock(lock_path, workflow="style")
+    if lock["rules_version"] == PRODUCT_LOCK_VERSION:
+        raise LockError("正式出图需通过 --task 提供原始 UTA-TASK v2 任务单")
     return lock
 
 
@@ -2123,7 +2161,7 @@ def run(task_path, emit=None, views_path=None, root=".", state=None, out=sys.std
         return 1
     if emit:
         pools["formal_lock"] = bool(lock)
-        emit_task(emit, product, ok_cards, pools, formal=bool(lock))
+        emit_task(emit, product, ok_cards, pools, formal_version=lock["rules_version"] if lock else None)
         import shlex
         lock_arg = " --product-lock " + shlex.quote(str(product_lock)) if lock else ""
         p("EMIT %s（%d 张卡，已换成 card_version 1）  下一步：python tools/check_card.py --task %s%s"
