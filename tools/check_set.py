@@ -1930,14 +1930,8 @@ def formal_product_lock(version, header, cards, lock_path=None, *, execution_uni
     from scene_geometry import whole_redraw_enabled
 
     if whole_redraw_enabled(lock):
-        for card in cards:
-            scene = card.slot in lock["_style_scene_units"] or (
-                card.is_image and not card.is_none("scene") and card.f("scene_id") not in WHITE_STUDIO_SCENES)
-            unit = units[card.slot]
-            if scene and unit["route"] == "reference" and not whole_scene_reference(lock, unit):
-                raise TaskError(f"{card.slot}: 先用同款 360° 模型准备本镜，再提交完整场景重绘")
-            if scene:
-                lock["_style_scene_units"].add(card.slot)
+        lock["_style_scene_units"].update(card.slot for card in cards if card.is_image and not card.is_none("scene")
+                                          and card.f("scene_id") not in WHITE_STUDIO_SCENES)
     for card in cards:
         unit = units[card.slot]
         if card.f("product") != header["product"]:
@@ -1965,7 +1959,7 @@ def formal_product_lock(version, header, cards, lock_path=None, *, execution_uni
                 raise TaskError(str(exc)) from exc
             if scene_plan is not None:
                 lock["_style_scene_plans"][card.slot] = scene_plan
-            if (unit["route"] == "reference" and
+            if (unit["route"] == "reference" and not whole_scene_reference(lock, unit) and
                     (card.kind == "main" or (card.f("shot_size") in CLOSE_SHOTS and scene_plan is None))):
                 raise TaskError("%s 的主图或无受控构图方案的近景须使用产品合成层或实拍" % card.slot)
         if ref := style_product.reference_parts(product_ref_path(card)):

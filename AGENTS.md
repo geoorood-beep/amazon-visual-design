@@ -16,9 +16,9 @@
 - 一轮成图之后按 `UTA_STYLE.md` 4.5 生成验收表单：`python tools/review_form.py --task outputs/task.md --report outputs/report.md`，把它和回报一起交给用户，回报最后加一行「验收表单：<路径>」。用户发回 `UTA-REVIEW` 时，写卡方会把要改的卡带着 `fix` 行重新发来，按 3.2 重出这几张、版本号加一，再生成新一轮表单。
 - 用户说「更新产品理解 <产品>」，或 Grok 交来用户确认过的产品理解：按 `UTA_STYLE.md` 3.8 只改产品卡的「产品理解」「产品状态」「事实的画面要求」「内部结构」四节，「已确认事实」不动。
 - Grok 交来「写入产品资料 <产品>」并附 `UTA-PRODUCT`，或用户说「打开 <产品> 的产品资料表」：按 `UTA_STYLE.md` 3.9 做。表单用 `tools/product_form.py` 生成（先 `detect` 定品类，再 `skeleton` 出草稿、对照照片改，最后 `build`）；表单是选填的，不等用户填完。写入时「已确认事实」一个字不改，`notes` 原样写进回报。用户要拍参考图、量尺寸时，用 `tools/photo_sheet.py build --form <表单 JSON 或 HTML>` 出参考图和尺寸表（一张 xlsx：主体和配件各一行，五面照片加长宽高，全部选填）；填好的表发回来，先 `tools/photo_sheet.py read <文件>`，把打出来的 `UTA-PRODUCT v1` 照 3.9 写入。
-- **正式商品场景**按[同机位 360° 模型、整图重绘和成图复核](PROJECTED_CODEX.md)执行。CAD、GLB、场景和渲染参考保存在获授权的私有产品库或本地工作区。
+- **正式生成式商品图**（含 M1、白底棚拍、副图、A+ 单场景）按[同机位 360° 模型、整图重绘和成图复核](PROJECTED_CODEX.md)执行。CAD、GLB、场景和渲染参考保存在获授权的私有产品库或本地工作区。
 - 普通参考图预览使用 3D 模型时按 `UTA_STYLE.md` 1.18 和 3.10 做，提交前用 `shape_check.py batch` 查外形。
-- 按 `UTA_STYLE.md` 3.10，取得用户对本次精确九张的确认后才自动备份：Blender 建模参考归本 SKU 设计文稿；商业白底机位归本 SKU 媒体库安全归档位置；没有专用分组时按 3.10 核实同 SKU 备选路径。两套各读回 9/9 后再继续设计，不自动覆盖、改主图或公开发布；不能安全归档时照实报未归档。
+- **已委托的九机位套图**按 `UTA_STYLE.md` 3.10 确认并归档，读回本轮约定的文件。现有九机位用于辅助核对材质、部件及状态，新图位由 360° 模型计算机位。
 - 用户说「入库产品视频」：按 `UTA_STYLE.md` 3.7 抽帧、按状态和朝向挑图登记，起草产品卡的「产品状态」「事实的画面要求」两节，等用户确认。视频本身不放进仓库。
 - 用户说「入库新案例」：按 `UTA_STYLE.md` 3.6 做，逐张打开 `references/inbox/` 里的图，写好拆解再登记进 `references/INDEX.csv`。这一节可以写 `docs/uta_style_v3/assets/key/`。
 - 「UTA style」「Uta Style」「Youta style」「有它风格」指的都是 `UTA_STYLE.md`，不是 `docs/UTA_STYLE_STANDARD.md`。

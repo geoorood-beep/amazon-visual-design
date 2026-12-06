@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import math
 from pathlib import Path
 import subprocess
 import sys
@@ -9,7 +10,7 @@ import sys
 from product_library import load_product_library, read_model_360
 from scene_geometry import (
     DESIGN_SCHEMA, GeometryError, _blender, _dimensions, _frame, _json, _keyed, _load_cli_data,
-    _ordered_inputs, _prepare, _reference, _require, _write_json, whole_redraw_enabled,
+    _object, _ordered_inputs, _prepare, _reference, _require, _write_json, whole_redraw_enabled,
 )
 from spatial_review import enabled
 
@@ -25,6 +26,26 @@ def absolute_references(value, root):
             result["path"] = str((root / value["path"]).resolve())
         return result
     return value
+
+
+def orbit_settings(record, model):
+    """Transfer a 360° view angle and lens while keeping the shot's planned framing."""
+    _require(isinstance(record, dict) and record.get("schema") == "uta-orbit-camera/v1"
+             and record.get("sku") == model["sku"]
+             and record.get("model_sha256") == model["glb"]["sha256"],
+             "the exported orbit camera must come from the same approved 360° model")
+    camera = record.get("camera")
+    _require(isinstance(camera, dict) and camera.get("projection") == "perspective",
+             "the exported orbit camera needs a perspective pose")
+    fields = {"azimuth_deg": (0, 360), "elevation_deg": (0, 90),
+              "horizontal_fov_deg": (0.01, 179.99)}
+    values = {}
+    for field, (low, high) in fields.items():
+        value = camera.get(field)
+        _require(type(value) in (int, float) and math.isfinite(value) and low <= value <= high,
+                 f"invalid orbit camera {field}; floor scenes use a camera at or above the ground")
+        values[field] = value
+    return {"projection": "perspective", **values}
 
 
 def design(args):
@@ -64,6 +85,14 @@ def design(args):
         if "assembled" in approved:
             _require(dimensions == approved["assembled"], "brief dimensions differ from the approved GitHub SKU")
     model = read_model_360(library) if redraw else None
+    orbit_camera = getattr(args, "orbit_camera", None)
+    _require(orbit_camera is None or model is not None, "use a registered 360° model for an exported orbit camera")
+    if orbit_camera is not None:
+        pose = orbit_settings(_json(orbit_camera), model)
+        brief["camera"] = {**_object(brief.get("camera"), "shot camera"), **pose}
+        _require(not any(entry.startswith("orbit-camera=") for entry in args.source),
+                 "provide the orbit camera through --orbit-camera")
+        args.source = [*args.source, f"orbit-camera={orbit_camera.resolve()}"]
     if model is not None:
         model_path = Path(model["render_glb"]["path"])
         _require(args.scene is None or args.scene.resolve() == model_path,
@@ -153,6 +182,7 @@ def main(argv=None):
     parser.add_argument("--unit", required=True)
     parser.add_argument("--brief", required=True, type=Path)
     parser.add_argument("--scene", type=Path, help="validated same-SKU .blend for historical versions")
+    parser.add_argument("--orbit-camera", type=Path, help="exported angle and lens from the same 360° viewer")
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--guide-id", help="override the generated per-unit draft asset ID")
     parser.add_argument("--source", action="append", default=[], help="source CAD file as ID=PATH, repeatable")

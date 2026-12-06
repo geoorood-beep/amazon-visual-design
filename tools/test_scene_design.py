@@ -3,6 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from scene_design import orbit_settings
 from scene_geometry import DESIGN_SCHEMA, GeometryError, _check_design, _reference, _write_json
 
 
@@ -45,3 +46,23 @@ class DesignReceiptTest(unittest.TestCase):
             (base / "brief.json").write_text("changed", encoding="utf-8")
             with self.assertRaisesRegex(GeometryError, "original space and camera brief: file missing, empty or changed"):
                 _check_design(data, "S01", plan, directory)
+
+
+class OrbitSettingsTest(unittest.TestCase):
+    def test_exports_a_same_model_lens_and_rejects_another_sku(self):
+        model = {"sku": "PW002-S", "glb": {"sha256": "a"*64}}
+        record = {"schema": "uta-orbit-camera/v1", "sku": model["sku"],
+                  "model_sha256": model["glb"]["sha256"], "camera": {
+                      "projection": "perspective", "azimuth_deg": 238.5,
+                      "elevation_deg": 27.25, "horizontal_fov_deg": 60,
+                      "target_mm": [0, 0, 87],
+                  }}
+        self.assertEqual(orbit_settings(record, model), {
+            "projection": "perspective", "azimuth_deg": 238.5,
+            "elevation_deg": 27.25, "horizontal_fov_deg": 60,
+        })
+        with self.assertRaisesRegex(GeometryError, "same approved 360° model"):
+            orbit_settings({**record, "model_sha256": "b"*64}, model)
+        record["camera"]["elevation_deg"] = -10
+        with self.assertRaisesRegex(GeometryError, "at or above the ground"):
+            orbit_settings(record, model)

@@ -224,7 +224,7 @@ class ClientTests(unittest.TestCase):
                                      'composition': {'frame': [1024, 1024], 'support': 'kitchen floor'}}}}
             if redraw:
                 plan['finish'] = 'whole_scene_redraw'
-                lock['rules_version'] = '3.73'
+                lock['rules_version'] = '3.72'
                 lock['units']['S1']['scene_geometry'] = {'plan': {'sha256': 'a' * 64}}
             args = ['image25', 'edit', '--product-lock', str(root / 'lock.json'), '--unit', 'S1',
                     '--task', str(root / 'task.md'), '--prompt-file', str(prompt), '--output-dir', str(output),

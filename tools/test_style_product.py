@@ -189,7 +189,7 @@ class StyleProductTest(unittest.TestCase):
         library = style_product.load_product_library("FOUNTAIN-TEST")
         identity = {"sku": library.sku, "configuration": library.configuration, "baseline_version": library.version}
         view = {"view": "front", "camera": "eye_level", "state": "assembled"}
-        plan = {"schema": "uta-product-lock/v1", "workflow": "style", "rules_version": check_set.PRODUCT_LOCK_VERSION,
+        plan = {"schema": "uta-product-lock/v1", "workflow": "style", "rules_version": "3.71",
                 **identity, "product_key": "round10l", "producer": "tester", "baseline_approved_by": "reviewer",
                 "assets": {"shape": {**library.resolve("front"), **identity, "version": library.version}},
                 "required_checks": {"shape": {"role": "geometry", "required_visible": False}},
@@ -250,7 +250,7 @@ class StyleProductTest(unittest.TestCase):
         layer_path.write_bytes(b"test derivative")
         receipt = self.root / "render.json"
         receipt.write_text("test render record")
-        plan = {"schema": "uta-product-lock/v1", "workflow": "style", "rules_version": check_set.PRODUCT_LOCK_VERSION,
+        plan = {"schema": "uta-product-lock/v1", "workflow": "style", "rules_version": "3.71",
                 **common, "product_key": "pw002_s", "producer": "tester", "baseline_approved_by": "reviewer",
                 "library": library.pin, "assets": {
                     "ref": {**index_asset, **common, "version": library.version},

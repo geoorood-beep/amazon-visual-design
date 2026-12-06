@@ -1,10 +1,10 @@
 # 两套流程共用的产品保真规范
 
-UTA Style 3.73 和 UTA Video 1.37 共用产品基准。图片的画幅、光影、版式和尺寸照 UTA Style。视频的创意、分镜确认、运动、声音和跨镜审核照 UTA Video。正式成品经过各仓库对应的验收入口。
+UTA Style 3.72 和 UTA Video 1.36 共用产品基准。图片的画幅、光影、版式和尺寸照 UTA Style。视频的创意、分镜确认、运动、声音和跨镜审核照 UTA Video。正式成品经过各仓库对应的验收入口。
 
 ## 一款一份批准基准
 
-新任务先查询准确 SKU 和配置。GitHub 有该型号时固定批准产品库的版本和原件。只有查询确认型号未入库时，才以经营中心设计文稿建立本轮依据。库内缺文件、状态、机位、配置冲突或权限不足时暂停受影响图位，修复或补核后先更新批准库。按批准尺寸确定实物大小，手机实拍校准比例、材质和结构细节，定型渲染校准机位和轮廓，运行实拍校准触发、水流、灯态等功能表现。把需要的参考实际传给工具，正式交付用新制作的商业画面。原件和运行清单保存在获准工作区。
+新任务先查询准确 SKU 和配置。GitHub 有该型号时固定批准产品库的版本、原件和登记的 360° 模型。只有查询确认型号未入库时，才以经营中心设计文稿建档。库内缺模型或状态证据、配置冲突或权限不足时处理受影响图位。用批准尺寸和模型计算当镜机位与轮廓，用九机位及实拍辅助核对材质与部件，用运行实拍查水流、灯态等功能。正式交付用新制作的商业画面，原件和运行清单保存在获准工作区。
 
 本地 `lock.json` 顶层使用 `schema: "uta-product-lock/v1"`，填写 `workflow`（`style` 或 `video`）、`rules_version`、`sku`、`configuration`、`baseline_version`、`baseline_approved_by` 和 `producer`。两套流程的 `sku` 都使用同一个实际 SKU。Style 另写对应仓库卡片的 `product_key`，它须与任务单的商品键一致。生成、签收和交付用同一版本。资产或配置换版后，重审受影响的图位或镜头。
 
@@ -22,7 +22,7 @@ UTA Style 3.73 和 UTA Video 1.37 共用产品基准。图片的画幅、光影�
 
 Style 原始任务单用 v2。写准确 `sku:`，如已指定配置和批准版本可同时填 `configuration:` 和 `baseline_version:`。库内图位的 `refs.product` 写 `product-library:<SKU>/<资产 ID>`，例如 `product-library:PW002-S/V02`。编译与执行绑定清单指纹。正式 `lock.json` 使用查询输出的 `library`、`configuration`、`baseline_version`，登记实际原件的 ID、版本、路径和 SHA-256。新制作的商用产品层或单独批准的商用实拍沿用 `source_assets` 关联基准。
 
-V03/V04 的任务机位写 `slight_down`。V06 写 `front`、`top_down` 并按原件读面板朝向。V08 和 V09 的产品朝向写 `side_three_quarter`，V08 的机位写 `low_angle`。侧 45° 平视的 V07 已停用，须等到同机位确认原件才可调用。外形用 `assembled` 且图位展示了另一运行状态时，在图位填写 `structure_state: "assembled"` 并在有序参考中加入对应 `state` 的实拍依据。缺资料或状态证据时退回该图位。
+已锁旧版的九机位素材沿用原来的视角与状态登记。新任务的相机来自同款 360° 模型的当镜投影。外形用 `assembled` 且图位展示另一运行状态时，填写 `structure_state: "assembled"`，在有序参考中加入对应 `state` 的实拍证据。
 
 ### 批准的试点参考
 
@@ -52,7 +52,7 @@ python3 tools/product_library.py --visual-release "$RELEASE_ID" --sku "$SKU"
 
 产品与手、人物、宠物或已知尺寸参照物同框的新场景，以及俯视、低机位广角、近距离接触、关键遮挡或紧裁切的图位，在生图前核对同场构图。沿用同一 SKU、配置和批准尺寸，把主体、参照物和支撑面放进同一相机的场景，再量投影宽高、接触位置和预计遮挡。尺寸缺项沿现有图位退回流程补核。[三维同场构图验证](https://github.com/geoorood-beep/utavideo/blob/main/PRODUCT_LOCK.md#三维同场构图验证)
 
-`reference` 路线的整场成品在有手、人物、宠物、俯视、低机位、近裁切或高风险广角时须走 `controlled_render`。用已知尺寸物体、关键遮挡或其他需要核准的尺度作为验收依据时，在图位写 `scene_geometry_required: true`。检查依据是原始任务单、图位和有序附件，版式模块的小格按图位各自处理。
+3.72 的每个生成式产品图位按[正式出图步骤](PROJECTED_CODEX.md)做 `projected_codex` 同机位投影与整图重绘，覆盖主图、白底棚拍、副图和 A+ 单场景。版式模块的小格各自复核。以下 `controlled_render` 步骤供已锁历史任务读取原证据。
 
 1. 用 `python3 tools/scene_geometry.py plan --help` 查参数，从实际 `.blend` 场景生成计划。把返回的 `scene_geometry.plan` 写回原锁单，运行下方的正式 `check_set.py` 核对图位、产品基准和构图计划。
 2. 用 `python3 tools/scene_geometry.py render --task outputs/task.md --lock lock.json --unit S1 --out outputs/controlled --verified-by 核对人` 按原任务单和同一锁单渲染。将返回的 `scene_geometry.result` 和 `submission` 写回同一图位。签收会核对 `verified_runner` 回执、候选原图、相机和遮罩，并根据实际遮罩复算尺寸与指定部件。普通 Image25 参考生图用于此类图位的创意预览。
@@ -60,8 +60,8 @@ python3 tools/product_library.py --visual-release "$RELEASE_ID" --sku "$SKU"
 
 ## 生成方式
 
-- `reference` 用于整张新画面。普通生成按批准尺寸、机位图和配件原件出图。需要尺度闸门的图位按上方步骤生成受控渲染及量测证据。审核员对照同一基准检查最终图整机与部件比例、安装位置、标识、功能和场景尺度。需看清的部件用实际成品原像素举证。
-- `product_composite` 用于明确约定合成的图位。使用另行制作并审核的同机位商用产品层，资产填 `commercial_origin`。`method` 为 `render` 或 `generation`，`evidence` 引用独立的实际制作记录。复用已有商用产品层时沿用同版制作记录，并审核成品光影和遮挡。图片可用下方合成流程。视频另逐段核对跟踪、反光和运行状态。
+- `reference` 用于整张新画面。3.72 每张从同款 360° 模型输出当镜投影，审核员对照生成原图核对整机与部件比例、安装位置、标识、功能和场景尺度。
+- `product_composite` 用于已锁旧版任务的合成证据复核，沿用原版本的 `commercial_origin` 与实际制作记录。
 - `real_capture` 仅用于用户明确批准本次商用的独立实拍。该图位填 `commercial_capture_approval`，内含 `source_sha256`、`approved_by` 和引用实际授权的 `evidence`。触水、触发和状态切换难以自然呈现时，可先安排商用补拍再申请授权。
 - 视频 `no_product` 用于产品确实没有出镜的镜头。A+ `derived` 用于组合屏，以 `sources` 按顺序列出小格图位，并把最终摆版与各小格的批准文件一起签收。
 
@@ -77,7 +77,7 @@ python3 tools/product_library.py --visual-release "$RELEASE_ID" --sku "$SKU"
 
 ### UTA Style 正式入口
 
-任务头写 `product_lock: formal` 和 `rules_version: 3.73`。检查、生成和验收都用同一份原始任务和清单。已锁任务沿用其受支持版本。
+任务头写 `product_lock: formal` 和 `rules_version: 3.72`。检查、生成和验收都用同一份原始任务和清单。已锁任务沿用其受支持版本。
 
 ```bash
 python3 tools/check_set.py --task outputs/task.md --product-lock lock.json --emit outputs/task_v1.md
@@ -85,11 +85,11 @@ python3 scripts/image25.py edit --task outputs/task.md --product-lock lock.json 
 python3 tools/review_form.py --task outputs/task.md --product-lock lock.json --report outputs/report.md --delivery-dir outputs/delivery
 ```
 
-示例只有一个图片输入。按清单顺序逐个传入 `--image`。从原始 `manifest.json` 登记 `product_lock_submission` 和清单文件指纹。3.73 正式商品场景以 `WHOLE_SCENE_REDRAW` 原图完成逐镜复核和签收，构图、实际输入和生成回执对应同一计划。
+示例只有一个图片输入。按清单顺序逐个传入 `--image`。从原始 `manifest.json` 登记 `product_lock_submission` 和清单文件指纹。3.72 正式商品场景以 `WHOLE_SCENE_REDRAW` 原图完成逐镜复核和签收，构图、实际输入和生成回执对应同一计划。
 
-明确约定合成的图位在签收前运行 `python3 tools/product_lock.py compose-still lock.json S1 --output outputs/master.png --evidence outputs/composite.json`。产品层与背景同画布，产品层用有透明区的 RGBA PNG。狗嘴等遮挡可用同画布 `--foreground` 层，遮挡由独立审核确认。工具复算合成并核母版像素，各最终尺寸逐件签收。
+已锁旧版合成图位沿用原版本的 `compose-still` 及回执。3.72 正式生成图位统一提交通过逐图复核的整图原件。
 
-每个图位填 `exports`。普通图位用 `candidate` 关联调用回执。3.73 商品场景交付单张原生场景母版，清单记录实际像素和文件指纹。主副图及 A+ 下游尺寸交付另走对应版式流程。组合屏用 `parents` 关联已签收小格，电脑端和手机端分别签收。1K 总览用于看风格和构图，产品细节以原尺寸局部和实际成品为准。
+每个图位填 `exports`。普通图位用 `candidate` 关联调用回执。3.72 商品场景交付单张原生场景母版，清单记录实际像素和文件指纹。主副图及 A+ 下游尺寸交付另走对应版式流程。组合屏用 `parents` 关联已签收小格，电脑端和手机端分别签收。1K 总览用于看风格和构图，产品细节以原尺寸局部和实际成品为准。
 
 ### UTA Video 正式入口
 

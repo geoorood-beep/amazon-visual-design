@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 SCHEMA = "uta-product-lock/v1"
-RULES_VERSION = {"style": "3.73", "video": "1.25"}
+RULES_VERSION = {"style": "3.72", "video": "1.25"}
 STYLE_SPATIAL_VERSIONS = (RULES_VERSION["style"], "3.71", "3.70")
 STYLE_PROJECTED_VERSIONS = (*STYLE_SPATIAL_VERSIONS, "3.69")
 STYLE_GEOMETRY_VERSIONS = (*STYLE_PROJECTED_VERSIONS, "3.68", "3.67")
@@ -112,16 +112,22 @@ def _matched_asset(unit, asset):
     return unit["view"] == asset.get("view") and unit["camera"] == asset.get("camera") and state == asset.get("state")
 
 
-def whole_scene_reference(data, unit):
-    """Identify current scenes that obtain their structure from the shot's 360° model."""
-    if data["workflow"] != "style" or unit.get("route") != "reference" or unit.get("scene_context") != "scene":
+def _style_redraw_enabled(data):
+    if data["workflow"] != "style":
         return False
     from scene_geometry import whole_redraw_enabled
 
     return whole_redraw_enabled(data)
 
 
+def whole_scene_reference(data, unit):
+    """Identify current generated product images, including white studio and main images."""
+    return unit.get("route") == "reference" and _style_redraw_enabled(data)
+
+
 def _scene_guide_id(data, unit, inventory, references):
+    if unit.get("scene_geometry") is None:
+        raise LockError("prepare the same-shot 360° model guide before generating this product image")
     reference = _dict(unit.get("scene_geometry"), "scene geometry").get("plan")
     path = check_file(data, reference)
     plan = _dict(json.loads(path.read_text(encoding="utf-8")), "scene plan")
@@ -162,6 +168,8 @@ def _validate_unit(data, name, unit):
     route = _text(unit.get("route"), f"{name}.route")
     if route not in ROUTES:
         raise LockError(f"{name}: unknown route")
+    if route == "product_composite" and _style_redraw_enabled(data):
+        raise LockError(f"{name}: current generated product images require a whole-scene redraw")
     inventory = data["assets"]
     checks = _dict(unit.get("checks"), f"{name}.checks")
     refs = _keys(unit.get("references", []), f"{name}.references", inventory)
@@ -305,7 +313,7 @@ def style_scene_plan(data, name):
         return None
     from scene_geometry import GeometryError, requires_scene_geometry, validate_image_route, validate_plan
 
-    required = (name in data.get("_style_scene_units", ()) or
+    required = (whole_scene_reference(data, unit) or name in data.get("_style_scene_units", ()) or
                 requires_scene_geometry(unit, data["assets"]))
     try:
         plan = validate_plan(data, name, required=required)

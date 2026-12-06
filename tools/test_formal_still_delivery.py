@@ -2,6 +2,7 @@
 import contextlib
 import io
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -53,12 +54,18 @@ class FormalStillDeliveryTest(unittest.TestCase):
     def file_ref(path):
         return {"path": str(path), "sha256": product_lock.digest(path)}
 
-    def write_lock(self, rules_version=None, composition=True):
+    def set_task_version(self, version):
+        task = self.task_path.read_text(encoding="utf-8")
+        self.task_path.write_text(re.sub(r"^rules_version: [^\n]+", f"rules_version: {version}", task, flags=re.M),
+                                  encoding="utf-8")
+
+    def write_lock(self, rules_version="3.71", composition=True):
+        self.set_task_version(rules_version)
         product = {"sku": "SAMPLE-01", "configuration": "retail", "baseline_version": "b1"}
         view = {"view": "front", "camera": "eye_level", "state": "assembled"}
         lock = {
             "schema": product_lock.SCHEMA, "workflow": "style",
-            "rules_version": rules_version or product_lock.RULES_VERSION["style"],
+            "rules_version": rules_version,
             **product, "product_key": "sample", "baseline_approved_by": "approver", "producer": "maker",
             "assets": {"geometry": {**product, **view, **self.file_ref(self.geometry),
                                     "id": "geometry", "version": "v1", "role": "geometry"}},
@@ -118,7 +125,7 @@ class FormalStillDeliveryTest(unittest.TestCase):
             self.build(lock=False)
         self.assertFalse(self.delivery.exists())
 
-    def test_current_formal_reference_requires_composition_for_studio(self):
+    def test_legacy_formal_reference_requires_composition_for_studio(self):
         self.write_lock(composition=False)
         with self.assertRaisesRegex(check_set.TaskError, "composition"):
             self.build()
@@ -135,7 +142,6 @@ class FormalStillDeliveryTest(unittest.TestCase):
     def test_execution_receives_human_and_pet_from_the_original_card(self):
         self.write_lock("3.71")
         task = self.task_path.read_text(encoding="utf-8")
-        task = task.replace(f"rules_version: {product_lock.RULES_VERSION['style']}", "rules_version: 3.71")
         task = task.replace("product_state: assembled", "product_state: assembled\nperson_id: HP02\npet_id: DP01")
         self.task_path.write_text(task, encoding="utf-8")
         with patch("check_set.style_scene_plan", return_value=None) as validate:
@@ -144,7 +150,7 @@ class FormalStillDeliveryTest(unittest.TestCase):
         self.assertEqual(lock["_style_scene_units"], {"P1"})
         self.assertEqual(validate.call_args.args, (lock, "P1"))
 
-    def test_flat_product_layer_stays_available_in_studio_but_cannot_skip_actor_geometry(self):
+    def test_legacy_studio_keeps_approved_layer_but_new_studio_cannot_use_it(self):
         self.write_lock()
         data = json.loads(self.lock_path.read_text(encoding="utf-8"))
         data["assets"]["layer"] = {**data["assets"]["geometry"], **self.file_ref(self.candidate), "id": "layer",
@@ -154,13 +160,25 @@ class FormalStillDeliveryTest(unittest.TestCase):
         self.lock_path.write_text(json.dumps(data), encoding="utf-8")
         check_set.lock_for_execution(self.lock_path, self.task_path, "P1")
 
-        task = self.task_path.read_text(encoding="utf-8")
-        task = task.replace("product_state: assembled", "product_state: assembled\npet: golden retriever")
         current = product_lock.RULES_VERSION["style"]
-        for rules_version in (current, "3.71", "3.70"):
+        self.set_task_version(current)
+        data["rules_version"] = current
+        self.lock_path.write_text(json.dumps(data), encoding="utf-8")
+        with self.assertRaisesRegex(product_lock.LockError, "current generated product images require a whole-scene redraw"):
+            check_set.lock_for_execution(self.lock_path, self.task_path, "P1")
+        data["units"]["P1"].update(route="reference", scene_context="studio")
+        del data["units"]["P1"]["source"]
+        self.lock_path.write_text(json.dumps(data), encoding="utf-8")
+        with self.assertRaisesRegex(product_lock.LockError, "same-shot 360° model guide"):
+            check_set.lock_for_execution(self.lock_path, self.task_path, "P1")
+        data["units"]["P1"].update(route="product_composite", source="layer")
+
+        task = self.task_path.read_text(encoding="utf-8")
+        self.task_path.write_text(task.replace("product_state: assembled", "product_state: assembled\npet: golden retriever"),
+                                  encoding="utf-8")
+        for rules_version in ("3.71", "3.70"):
             with self.subTest(rules_version=rules_version):
-                self.task_path.write_text(task.replace(f"rules_version: {current}", f"rules_version: {rules_version}"),
-                                          encoding="utf-8")
+                self.set_task_version(rules_version)
                 data["rules_version"] = rules_version
                 self.lock_path.write_text(json.dumps(data), encoding="utf-8")
                 with self.assertRaisesRegex(product_lock.LockError, "须用逐镜投影合成或同机位实拍"):
@@ -169,15 +187,13 @@ class FormalStillDeliveryTest(unittest.TestCase):
                 data["units"]["P1"].pop("source")
                 self.lock_path.write_text(json.dumps(data), encoding="utf-8")
                 with patch("scene_geometry.validate_plan", return_value={"mode": "controlled_render"}):
-                    message = "360°" if rules_version == current else "verified controlled render"
-                    with self.assertRaisesRegex(product_lock.LockError, message):
+                    with self.assertRaisesRegex(product_lock.LockError, "verified controlled render"):
                         check_set.lock_for_execution(self.lock_path, self.task_path, "P1")
                 data["units"]["P1"].update(route="product_composite", source="layer")
 
     def test_pinned_367_scene_still_requires_controlled_receipt_for_exact_candidate(self):
         self.write_lock(rules_version="3.67", composition=False)
         task = self.task_path.read_text(encoding="utf-8")
-        task = task.replace(f"rules_version: {product_lock.RULES_VERSION['style']}", "rules_version: 3.67")
         task = task.replace("product_state: assembled", "product_state: assembled\nhuman_action: fills the bowl")
         self.task_path.write_text(task, encoding="utf-8")
         render_args = ["render", "--lock", str(self.lock_path), "--unit", "P1", "--out", str(self.root / "render"),
@@ -210,9 +226,6 @@ class FormalStillDeliveryTest(unittest.TestCase):
 
     def test_projected_image25_original_manifest_can_ship_only_after_geometry_review(self):
         self.write_lock(rules_version="3.69")
-        task = self.task_path.read_text(encoding="utf-8")
-        self.task_path.write_text(task.replace(f"rules_version: {product_lock.RULES_VERSION['style']}",
-                                               "rules_version: 3.69"), encoding="utf-8")
         data = json.loads(self.lock_path.read_text(encoding="utf-8"))
         row = data["units"]["P1"]
         receipt = {"backend": "image25", "id": "image25-request", "inputs": [self.file_ref(self.geometry)],
@@ -244,10 +257,6 @@ class FormalStillDeliveryTest(unittest.TestCase):
 
     def test_spatial_image25_ships_only_checked_composition_or_proportional_exports(self):
         from locked_composite import composite
-
-        current = product_lock.RULES_VERSION["style"]
-        task = self.task_path.read_text(encoding="utf-8")
-        self.task_path.write_text(task.replace(f"rules_version: {current}", "rules_version: 3.71"), encoding="utf-8")
 
         def write_record(name, value):
             path = self.root / name
@@ -351,11 +360,11 @@ class FormalStillDeliveryTest(unittest.TestCase):
             path.write_text(json.dumps(record), encoding="utf-8")
             return self.file_ref(path)
 
-        self.write_lock()
+        self.write_lock(product_lock.RULES_VERSION["style"])
         data = json.loads(self.lock_path.read_text(encoding="utf-8"))
         row = data["units"]["P1"]
         data["assets"] = {"draft": {**self.file_ref(self.geometry), "id": "draft", "role": "scene", "version": "v1"}}
-        row.update(scene_context="scene", references=["draft"],
+        row.update(scene_context="studio", references=["draft"],
                    checks={"shape": {"required_visible": False, "assets": ["draft"]}})
         bounds = [78, 76, 178, 116]
         mask_path = self.root / "shape.pgm"
@@ -424,6 +433,17 @@ class FormalStillDeliveryTest(unittest.TestCase):
         produced = json.loads((self.delivery / "manifest.json").read_text(encoding="utf-8"))["files"]
         self.assertEqual(produced[0]["size"], [256, 256])
         self.assertEqual(produced[0]["finish"], "whole_scene_redraw")
+
+        task = self.task_path.read_text(encoding="utf-8").replace("P1", "M1")
+        self.task_path.write_text(task, encoding="utf-8")
+        data["units"] = {"M1": row}
+        save()
+        with patch("style_product.verify_lock", return_value=(library, "catalog")), \
+                patch("product_library.read_model_360", return_value={}), \
+                patch("scene_geometry.validate_plan", return_value=plan) as validate:
+            lock = check_set.lock_for_execution(self.lock_path, self.task_path, "M1")
+            self.assertEqual(lock["_style_scene_plans"], {"M1": plan})
+            self.assertTrue(validate.call_args.kwargs["required"])
 
 
 if __name__ == "__main__":
