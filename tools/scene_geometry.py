@@ -381,7 +381,7 @@ def validate_result(data, unit_id, artifact, required=False, generated_backgroun
                     plan["spatial"], plan["scene_points"], record.get("observations"), frame, measured)
             except (SpatialError, KeyError, TypeError) as exc:
                 raise GeometryError(f"{unit_id}: {exc}") from exc
-            _verify_projected_composite(plan, result, directory, candidate, generated_background)
+            _verify_projected_composite(data, unit_id, plan, result, directory, candidate, generated_background)
 
         try:
             validate_composition(data, unit_id, {**plan, "targets": measured})
@@ -573,12 +573,12 @@ def _prepare(args):
     return {"scene_geometry": unit["scene_geometry"], "targets": plan["targets"]}
 
 
-def _render(args):
+def _render_args(args, label):
     data, unit = _unit_args(args)
     if data["workflow"] == "style" and (
         data.get("rules_version") == "3.67" or composition_required(data, args.unit)
     ):
-        _require(args.task is not None, "Style controlled output requires the original --task")
+        _require(args.task is not None, f"Style {label} requires the original --task")
         try:
             from check_set import lock_for_execution
             data = lock_for_execution(args.lock, args.task, args.unit)
@@ -586,6 +586,11 @@ def _render(args):
             raise GeometryError(f"Style formal preflight failed: {exc}") from exc
         _require(isinstance(data, dict), "an original formal Style task is required")
         unit = data["units"][args.unit]
+    return data, unit
+
+
+def _render(args):
+    data, unit = _render_args(args, "controlled output")
     plan = validate_plan(data, args.unit, required=True)
     validate_image_route(plan, CONTROLLED)
     receipt = _reference(args.preflight) if args.preflight else None
@@ -607,32 +612,59 @@ def _render(args):
     return {"scene_geometry": unit["scene_geometry"], "submission": submission, "metrics": metrics}
 
 
-def _composed_image(plan, receipt, directory):
+def _render_product_plate(args):
+    from product_plate import render_plate
+
+    data, _ = _render_args(args, "fixed product layer")
+    plan = validate_plan(data, args.unit, required=True)
+    validate_image_route(plan, PROJECTED)
+    return render_plate(data, args.unit, plan, out=args.out, blender=args.blender,
+                        samples=args.samples, preflight=args.preflight)
+
+
+def _composed_image(data, unit_id, plan, receipt, directory):
+    shadow = None
+    from product_plate import composition_layers, require_plate, validate_plate
+
     frame = _frame(plan["frame"])
     projection, where = _json_reference(directory, plan["projection"], "CAD visibility record")
     mask = _mask_pixels(_file(where, projection["masks"]["product"], "visible CAD product mask"), frame)
     background = _file(directory, receipt.get("background"), "clean same-camera background")
-    layer = _file(directory, receipt.get("layer"), "placed commercial product layer")
-    _require(receipt["layer"]["sha256"] not in {item["sha256"] for item in plan["sources"]},
+    plate_ref = receipt.get("plate")
+    _require(plate_ref is not None or not require_plate(data),
+             f"{unit_id}: current projected composition requires a verified product plate (--plate)")
+    if plate_ref is not None:
+        plate_path = _file(directory, plate_ref, "fixed product plate receipt")
+        try:
+            layer, shadow = composition_layers(data, unit_id, plan, plate_path)
+        except (ValueError, OSError, KeyError, TypeError) as exc:
+            raise GeometryError(f"{unit_id}: invalid fixed product plate: {exc}") from exc
+        if "layer" in receipt:
+            recorded_layer = _file(directory, receipt["layer"], "recorded fixed product layer")
+            _require(recorded_layer == layer, f"{unit_id}: recorded layer differs from the verified product plate")
+    else:
+        layer = _file(directory, receipt.get("layer"), "placed commercial product layer")
+    _require(_sha(layer) not in {item["sha256"] for item in plan["sources"]},
              "product reference source cannot be reused as the commercial product layer")
     foreground = _file(directory, receipt["foreground"], "foreground occluder") if receipt.get("foreground") else None
     try:
-        return composite(background, layer, foreground, mask, frame)
+        return composite(background, layer, foreground, mask, frame, shadow=shadow), layer
     except LayerError as exc:
         raise GeometryError(str(exc)) from exc
 
 
-def _verify_projected_composite(plan, result, directory, candidate, generated_background=None):
+def _verify_projected_composite(data, unit_id, plan, result, directory, candidate, generated_background=None):
     receipt, where = _json_reference(directory, result.get("composite"), "product placement receipt")
     _require(receipt.get("schema") == "uta-projected-composite/v1"
              and receipt.get("plan_sha256") == result["plan_sha256"]
              and _sha(_file(where, receipt.get("artifact"), "placed image")) == _sha(candidate),
              "product placement receipt differs from the locked plan or final image")
+    _require("layer" in receipt, "product placement receipt must bind the final product layer")
     if generated_background is not None:
         background = _file(where, receipt.get("background"), "clean same-camera background")
         _require(_sha(background) == _sha(Path(generated_background)),
                  "product placement background differs from the image-generator receipt")
-    expected = _composed_image(plan, receipt, where)
+    expected, _ = _composed_image(data, unit_id, plan, receipt, where)
     from PIL import Image
     with Image.open(candidate) as source:
         _require(source.convert("RGBA").tobytes() == expected.tobytes(),
@@ -646,10 +678,15 @@ def _compose_projection(args):
     _require(plan.get("spatial"), "locked product placement requires the spatial projection plan")
     _require(not args.out.exists(), "choose a new output directory")
     receipt = {"schema": "uta-projected-composite/v1", "plan_sha256": unit["scene_geometry"]["plan"]["sha256"],
-               "background": _reference(args.background), "layer": _reference(args.layer)}
+               "background": _reference(args.background)}
+    if args.plate:
+        receipt["plate"] = _reference(args.plate)
+    else:
+        receipt["layer"] = _reference(args.layer)
     if args.foreground:
         receipt["foreground"] = _reference(args.foreground)
-    placed = _composed_image(plan, receipt, data["_directory"])
+    placed, layer = _composed_image(data, args.unit, plan, receipt, data["_directory"])
+    receipt["layer"] = _reference(layer)
     args.out.mkdir(parents=True, exist_ok=False)
     output = args.out / "placed.png"
     placed.save(output, "PNG")
@@ -688,7 +725,7 @@ def _review_projected(args):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest="command", required=True)
-    for name in ("plan", "render", "review-projection", "compose-projection"):
+    for name in ("plan", "render", "product-plate", "review-projection", "compose-projection"):
         sub = modes.add_parser(name)
         sub.add_argument("--lock", required=True, type=Path)
         sub.add_argument("--unit", required=True)
@@ -706,14 +743,17 @@ def main(argv=None):
             sub.add_argument("--product-frame")
             sub.add_argument("--part", action="append", default=[])
             sub.add_argument("--source", action="append", default=[], help="local CAD or other source as ID=PATH")
-        elif name == "render":
+        elif name in {"render", "product-plate"}:
             sub.add_argument("--preflight", type=Path)
             sub.add_argument("--task", type=Path, help="original UTA Style formal task")
-            sub.add_argument("--verified-by", required=True)
             sub.add_argument("--samples", type=int)
+            if name == "render":
+                sub.add_argument("--verified-by", required=True)
         elif name == "compose-projection":
             sub.add_argument("--background", type=Path, required=True)
-            sub.add_argument("--layer", type=Path, required=True)
+            product = sub.add_mutually_exclusive_group(required=True)
+            product.add_argument("--plate", type=Path, help="verified same-camera fixed product plate receipt")
+            product.add_argument("--layer", type=Path, help="placed layer for supported earlier rules versions")
             sub.add_argument("--foreground", type=Path)
         else:
             sub.add_argument("--observations", type=Path)
@@ -724,8 +764,9 @@ def main(argv=None):
             sub.add_argument("--preflight", type=Path)
     args = parser.parse_args(argv)
     try:
-        output = {"plan": _prepare, "render": _render, "review-projection": _review_projected, "compose-projection": _compose_projection}[args.command](args)
-    except (GeometryError, OSError, KeyError) as exc:
+        output = {"plan": _prepare, "render": _render, "product-plate": _render_product_plate,
+                  "review-projection": _review_projected, "compose-projection": _compose_projection}[args.command](args)
+    except (ValueError, OSError, KeyError) as exc:
         parser.exit(1, f"Geometry check failed: {exc}\n")
     print(json.dumps(output, ensure_ascii=False, indent=2))
     return 0

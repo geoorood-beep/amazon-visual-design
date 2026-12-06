@@ -5,7 +5,7 @@ class LayerError(ValueError):
     pass
 
 
-def composite(background, product, foreground, mask, frame):
+def composite(background, product, foreground, mask, frame, *, shadow=None):
     try:
         from PIL import Image, ImageChops
     except ImportError as exc:
@@ -30,6 +30,8 @@ def composite(background, product, foreground, mask, frame):
     if missing.getbbox():
         raise LayerError("placed product layer does not cover the locked, visible CAD footprint")
     layer.putalpha(ImageChops.multiply(alpha, visibility))
+    if shadow is not None:
+        base.alpha_composite(load(shadow, require_alpha=True))
     base.alpha_composite(layer)
     if foreground:
         above = load(foreground, require_alpha=True)

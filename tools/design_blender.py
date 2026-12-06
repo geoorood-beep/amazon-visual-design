@@ -17,7 +17,7 @@ from mathutils import Matrix, Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from controlled_blender import camera_pose
-from design_layout import solve_layout
+from design_layout import actor_landmarks, actor_point, solve_layout
 from spatial_review import check_projection
 
 
@@ -92,7 +92,16 @@ def material(name, color):
     return asset
 
 
-def proxy_layout(kind):
+def proxy_layout(kind, pose):
+    if pose == "seated":
+        return (
+            ((0, .14, .90), (.20, .20, .10)), ((0, .15, .66), (.28, .26, .20)),
+            ((0, .17, .43), (.29, .26, .11)),
+            ((-.34, .01, .55), (.11, .31, .10)), ((.34, .01, .55), (.11, .31, .10)),
+            ((-.18, -.07, .40), (.14, .27, .10)), ((.18, -.07, .40), (.14, .27, .10)),
+            ((-.18, -.30, .20), (.12, .11, .20)), ((.18, -.30, .20), (.12, .11, .20)),
+            ((-.18, -.39, .041), (.14, .11, .041)), ((.18, -.39, .041), (.14, .11, .041)),
+        )
     # Centers and radii are fractions of each declared width, depth and height.
     if kind == "human":
         return (
@@ -115,18 +124,12 @@ def proxy_layout(kind):
 def actor_model(name, design, place, mm_per_unit):
     kind = design["kind"]
     width, depth, height = (design["dimensions_mm"][axis] for axis in AXES)
-    x, y, _ = design["position_mm"]
     angle = math.radians(design.get("heading_deg", 0))
-    cosine, sine = math.cos(angle), math.sin(angle)
-
-    def local(point):
-        a, b, z = (value * dimension for value, dimension in zip(point, (width, depth, height)))
-        return x + a * cosine - b * sine, y + a * sine + b * cosine, z
 
     tint = (0.19, 0.44, 0.62) if kind == "human" else (0.66, 0.37, 0.17)
     surface = material(f"UTA proxy {name}", tint)
-    for index, (center, radii) in enumerate(proxy_layout(kind), 1):
-        bpy.ops.mesh.primitive_uv_sphere_add(segments=16, ring_count=8, radius=1, location=place(local(center)))
+    for index, (center, radii) in enumerate(proxy_layout(kind, design["pose"]), 1):
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=16, ring_count=8, radius=1, location=place(actor_point(design, center)))
         body = bpy.context.object
         body.name = f"UTA {name} Proxy {index}"
         body.rotation_euler.z = angle
@@ -134,11 +137,7 @@ def actor_model(name, design, place, mm_per_unit):
         body.data.materials.append(surface)
         for polygon in body.data.polygons:
             polygon.use_smooth = True
-    foot = (-.16, -.12) if kind == "human" else (-.12, -.31)
-    shoulder = (-.05, .60) if kind == "human" else (.03, .52)
-    knee_or_shoulder = .32 if kind == "human" else .54
-    return (local((*foot, 0)), local((*foot, 1)), local((-.50, *shoulder)), local((.50, *shoulder)),
-            local((*foot, knee_or_shoulder)), knee_or_shoulder * height)
+    return actor_landmarks(design)
 
 
 def create_camera(scene, layout, place, mm_per_unit):
@@ -162,7 +161,7 @@ def create_camera(scene, layout, place, mm_per_unit):
     return camera
 
 
-def lighting(scene, place):
+def lighting(scene, place, look):
     scene.world = bpy.data.worlds.new("UTA Neutral Draft Environment")
     scene.world.use_nodes = True
     background = scene.world.node_tree.nodes.get("Background")
@@ -176,6 +175,15 @@ def lighting(scene, place):
     scene.collection.objects.link(key)
     key.location = place((-1200, -1600, 2600))
     key.rotation_euler = (place((0, 0, 300)) - key.location).to_track_quat("-Z", "Y").to_euler()
+    if look == "warm_window":
+        key.location = place((-2100, -820, 1880))
+        key.rotation_euler = (place((0, 0, 180)) - key.location).to_track_quat("-Z", "Y").to_euler()
+        light.shape = "RECTANGLE"
+        light.size = (place((1100, 0, 0)) - place((0, 0, 0))).length
+        light.size_y = (place((1500, 0, 0)) - place((0, 0, 0))).length
+        light.energy = 385
+        light.color = (1, .90, .77)
+        background.inputs["Strength"].default_value = .29
 
 
 def design_scene(source, spec, staging):
@@ -225,23 +233,33 @@ def design_scene(source, spec, staging):
             raise ValueError(f"{name}: product geometry changed in the isolated storyboard scene")
 
     camera = create_camera(scene, layout, place, mm_per_unit)
-    lighting(scene, place)
+    look = spec.get("lighting", "neutral")
+    if look not in ("neutral", "warm_window"):
+        raise ValueError("lighting must be neutral or warm_window")
+    lighting(scene, place, look)
     bpy.ops.mesh.primitive_plane_add(size=50000/mm_per_unit, location=place((0, 0, -.01)))
     bpy.context.object.name = "UTA Draft Floor"
-    bpy.context.object.data.materials.append(material("UTA Draft Floor", (0.34, 0.34, 0.32)))
+    floor = bpy.context.object
+    floor_color = (0.31, 0.19, 0.095) if look == "warm_window" else (0.34, 0.34, 0.32)
+    floor.data.materials.append(material("UTA Draft Floor", floor_color))
+    contact_shadow = spec.get("contact_shadow", False)
+    if type(contact_shadow) is not bool:
+        raise ValueError("contact_shadow must be true or false")
+    if contact_shadow:
+        scene["uta_product_shadow_floor"] = floor.name
 
     points, spans, contacts, anchors, actor_kinds = {}, {}, [], [], set()
     measurements = {}
     frame = layout["frame"]
     overhead = spec["camera"].get("elevation_deg", 20) >= 65
 
-    def mark(key, kind, point):
+    def mark(key, kind, point, visible=True):
         if not KEY.fullmatch(key):
             raise ValueError(f"{key}: choose short alphanumeric landmark and subject IDs")
         obj = bpy.data.objects.new(f"UTA Landmark {key}", None)
         scene.collection.objects.link(obj)
         obj.location = place(point)
-        points[key] = {"kind": kind, "object": obj.name, "visible": True}
+        points[key] = {"kind": kind, "object": obj.name, "visible": visible}
         pixel = world_to_camera_view(scene, camera, obj.location)
         measurements[key] = {"object": obj.name, "world_mm": [value * mm_per_unit for value in obj.location],
                              "pixel": [pixel.x * frame[0], (1 - pixel.y) * frame[1]] if pixel.z > 0 else None}
@@ -286,24 +304,26 @@ def design_scene(source, spec, staging):
             continue
         kind = item["kind"]
         actor_kinds.add(kind)
-        foot, top, left, right, joint, joint_height = actor_model(name, item, place, mm_per_unit)
+        marks = actor_model(name, item, place, mm_per_unit)
+        foot, top, joint = marks["base"], marks["top"], marks["joint"]
         base_key = f"{name}.base"
         mark(base_key, kind, foot)
         ground_contact(base_key, foot)
         if overhead:
             left_key, right_key = f"{name}.left", f"{name}.right"
-            mark(left_key, kind, left)
-            mark(right_key, kind, right)
+            mark(left_key, kind, marks["left"])
+            mark(right_key, kind, marks["right"])
             spans[f"{name}_width"] = {"ends": [left_key, right_key], "mm": item["dimensions_mm"]["width"]}
         else:
             top_key = f"{name}.top"
-            mark(top_key, kind, top)
-            spans[f"{name}_height"] = {"ends": [base_key, top_key], "mm": item["dimensions_mm"]["height"]}
+            mark(top_key, kind, top, item["top_visible"])
+            if item["top_visible"]:
+                spans[f"{name}_height"] = {"ends": [base_key, top_key], "mm": math.dist(foot, top)}
             joint_name = "knee" if kind == "human" else "shoulder"
             joint_key = f"{name}.{joint_name}"
             mark(joint_key, kind, joint)
-            spans[f"{name}_{joint_name}_height"] = {"ends": [base_key, joint_key], "mm": joint_height}
-        anchors.append({"name": name, "source": f"planned {kind} proxy",
+            spans[f"{name}_{joint_name}_height"] = {"ends": [base_key, joint_key], "mm": math.dist(foot, joint)}
+        anchors.append({"name": name, "source": f"planned {kind} {item['pose']} proxy",
                         "position_mm": [round(coord * mm_per_unit, 6) for coord in place(item["position_mm"])],
                         "dimensions_mm": [item["dimensions_mm"][axis] for axis in AXES]})
 

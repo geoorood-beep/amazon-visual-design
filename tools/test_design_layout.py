@@ -4,7 +4,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from design_layout import LayoutError, solve_layout
+from design_layout import LayoutError, actor_landmarks, solve_layout
 
 
 def subject(name, kind, xy, box):
@@ -117,6 +117,22 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual(layout["objects"]["dog"]["heading_deg"], 34)
         self.assertEqual(layout["objects"]["dog"]["support_dimensions_mm"], [140, 100])
         self.assert_in_margin(layout)
+
+
+    def test_seated_and_cropped_actors_keep_authored_pose_and_visible_anchors(self):
+        owner = subject("owner", "human", [800, 1050], [410, 595, 1100])
+        owner["pose"] = "seated"
+        dog = subject("dog", "pet", [-410, -100], [280, 660, 800])
+        dog["top_visible"] = False
+        layout = solve_layout(self.spec({"elevation_deg": 10}, [owner, dog]))
+        owner_pose = layout["objects"]["owner"]
+        landmarks = actor_landmarks(owner_pose)
+        self.assertEqual(owner_pose["pose"], "seated")
+        self.assertEqual(landmarks["base"][2], 0)
+        self.assertGreater(landmarks["top"][1], landmarks["joint"][1])
+        self.assertFalse(layout["objects"]["dog"]["top_visible"])
+        with self.assertRaisesRegex(LayoutError, "cropped actor"):
+            solve_layout(self.spec({"elevation_deg": 75}, [dog]))
 
 
 if __name__ == "__main__":

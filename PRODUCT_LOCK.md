@@ -1,6 +1,6 @@
 # 两套流程共用的产品保真规范
 
-UTA Style 3.71 和 UTA Video 1.35 共用产品基准。图片的画幅、光影、版式和尺寸照 UTA Style。视频的创意、分镜确认、运动、声音和跨镜审核照 UTA Video。正式成品经过各仓库对应的验收入口。
+UTA Style 3.72 和 UTA Video 1.36 共用产品基准。图片的画幅、光影、版式和尺寸照 UTA Style。视频的创意、分镜确认、运动、声音和跨镜审核照 UTA Video。正式成品经过各仓库对应的验收入口。
 
 ## 一款一份批准基准
 
@@ -77,7 +77,7 @@ python3 tools/product_library.py --visual-release "$RELEASE_ID" --sku "$SKU"
 
 ### UTA Style 正式入口
 
-任务头写 `product_lock: formal` 和 `rules_version: 3.71`。检查、生成和验收都用同一份原始任务和清单。已锁任务可继续按其受支持版本完成。
+任务头写 `product_lock: formal` 和 `rules_version: 3.72`。检查、生成和验收都用同一份原始任务和清单。已锁任务可继续按其受支持版本完成。
 
 ```bash
 python3 tools/check_set.py --task outputs/task.md --product-lock lock.json --emit outputs/task_v1.md
@@ -108,4 +108,4 @@ python3 tools/gate_video.py post manifest.json --product-lock lock.json --delive
 
 人宠同框等高风险静帧走 [Codex 逐图逐镜出图与几何回检](PROJECTED_CODEX.md)。布置、遮挡和产品几何从当镜锁定的三维投影取得，生成后的审核绑定最终图。
 
-当前生成式正式产品场景的地标、透明产品层、独立成图和整组验收按[逐图逐镜正式流程](PROJECTED_CODEX.md)执行。
+当前生成式正式产品场景按[逐图逐镜正式流程](PROJECTED_CODEX.md)执行。固定产品层回执绑定本镜的装配、相机、画幅及 CAD 可见性。每次验收重读回执并复算最终合成，原始生图回执继续校验场景底板。

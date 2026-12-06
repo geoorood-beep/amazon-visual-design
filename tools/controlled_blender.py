@@ -31,7 +31,7 @@ def file_record(path):
 
 def arguments():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--phase", choices=("plan", "render"), required=True)
+    parser.add_argument("--phase", choices=("plan", "render", "plate"), required=True)
     parser.add_argument("--camera", required=True, help="Exact active-scene camera object name")
     product = parser.add_mutually_exclusive_group(required=True)
     product.add_argument("--product-object", action="append", help="Exact geometry object name, repeatable")
@@ -301,17 +301,52 @@ def write_masks(out, masks, width, height):
     return records
 
 
-def render_still(scene, out, width, height):
+def render_still(scene, out, width, height, name="beauty.png"):
     scene.render.image_settings.file_format = "PNG"
-    scene.render.filepath = str(out / "beauty.png")
+    scene.render.filepath = str(out / name)
     bpy.ops.render.render(write_still=True, scene=scene.name)
-    path = out / "beauty.png"
+    path = out / name
     with path.open("rb") as stream:
         header = stream.read(24)
     if (header[:8] != b"\x89PNG\r\n\x1a\n" or
             int.from_bytes(header[16:20], "big") != width or int.from_bytes(header[20:24], "big") != height):
         raise ValueError("Blender output dimensions differ from the measured frame")
     return file_record(path)
+
+
+def render_product_plate(scene, out, width, height, product_objects):
+    scene.render.film_transparent = True
+    scene.render.image_settings.color_mode = "RGBA"
+    scene.render.image_settings.color_depth = "8"
+    for obj in scene.objects:
+        if obj.name in product_objects or obj.type in {"LIGHT", "CAMERA", "EMPTY"}:
+            continue
+        if scene.render.engine == "CYCLES":
+            # Preserve reflections, bounce and shadows from the same staged lighting.
+            obj.visible_camera = False
+        else:
+            obj.hide_render = True
+    return render_still(scene, out, width, height)
+
+
+def render_contact_shadow(scene, out, width, height, product_objects):
+    floor_name = scene.get("uta_product_shadow_floor")
+    if not floor_name:
+        return None
+    if scene.render.engine != "CYCLES":
+        raise ValueError("The same-camera contact shadow requires Cycles")
+    floor = exact(scene.objects, floor_name, "Contact shadow floor")
+    if floor.type != "MESH" or floor.hide_render or floor.name in product_objects:
+        raise ValueError("The contact shadow floor must be a separate visible mesh")
+    for obj in scene.objects:
+        if obj.type in {"LIGHT", "CAMERA", "EMPTY"}:
+            continue
+        if obj.name != floor.name and obj.name not in product_objects:
+            obj.hide_render = True
+        obj.visible_camera = False
+    floor.visible_camera = True
+    floor.is_shadow_catcher = True
+    return render_still(scene, out, width, height, "contact-shadow.png")
 
 
 def main():
@@ -367,6 +402,13 @@ def main():
         masks = measure(scene, measured_camera, frustum, depgraph, width, height, groups, renderable)
         if not any(masks["product"]):
             raise ValueError("No member of the declared product is visible to the selected camera")
+        artifact = None
+        shadow = None
+        if args.phase == "render":
+            artifact = render_still(scene, staging, width, height)
+        elif args.phase == "plate":
+            artifact = render_product_plate(scene, staging, width, height, product_objects)
+            shadow = render_contact_shadow(scene, staging, width, height, product_objects)
         evidence = {
             "schema": "uta-blender-scene/v1",
             "phase": args.phase,
@@ -377,7 +419,7 @@ def main():
             "product_dimensions_mm": size,
             "part_dimensions_mm": part_sizes,
             "masks": write_masks(staging, masks, width, height),
-            "artifact": render_still(scene, staging, width, height) if args.phase == "render" else None,
+            "artifact": artifact,
             "product_objects": sorted(product_objects),
             "parts": {group: sorted(names) for group, names in groups.items() if group != "product"},
             "sources": inputs,
@@ -386,6 +428,8 @@ def main():
             "product_dimensions_basis": datum.name if datum else "scene_world_axes",
             "blender_version": bpy.app.version_string,
         }
+        if shadow is not None:
+            evidence["shadow"] = shadow
         if scene_points:
             evidence["scene_points"] = scene_points
         (staging / "render-evidence.json").write_text(json.dumps(evidence, ensure_ascii=False, indent=2) + "\n")

@@ -2204,6 +2204,10 @@ def main(argv=None):
         from scene_design import main as design
 
         return design(argv[1:])
+    if argv and argv[0] == "product-plate":
+        from scene_geometry import main as scene_geometry
+
+        return scene_geometry(argv)
     if argv and argv[0] == "repair":
         from repair_loop import main as repair
 

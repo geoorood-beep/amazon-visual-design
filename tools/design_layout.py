@@ -102,11 +102,39 @@ def scene_objects(spec):
         position = coordinates(subject.get("position_mm"), 2, f"{subject_id}.position_mm")
         size = dimensions(subject.get("dimensions_mm"), subject_id)
         heading = number(subject.get("heading_deg", 0), f"{subject_id}.heading_deg") % 360
+        pose = subject.get("pose", "upright")
+        if pose not in ("upright", "seated") or pose == "seated" and kind != "human":
+            raise LayoutError(f"{subject_id}: use an upright actor or seated human pose")
+        top_visible = subject.get("top_visible", True)
+        if type(top_visible) is not bool:
+            raise LayoutError(f"{subject_id}: top_visible must be true or false")
         rows[subject_id] = object_record(kind, position, size, heading, subject.get("support_dimensions_mm"))
+        rows[subject_id].update(pose=pose, top_visible=top_visible)
     for first, second in combinations(rows, 2):
         if collision(rows[first], rows[second]):
             raise LayoutError(f"{first} and {second} ground supports overlap")
     return rows
+
+
+def actor_point(row, local):
+    size = row["dimensions_mm"]
+    a, b, z = (value * size[axis] for value, axis in zip(local, ("width", "depth", "height")))
+    x, y, _ = row["position_mm"]
+    (xx, xy), (yx, yy) = ground_axes(row["heading_deg"])
+    return x + xx * a + yx * b, y + xy * a + yy * b, z
+
+
+def actor_landmarks(row):
+    if row["kind"] == "pet":
+        foot, top, joint, depth_z = (-.12, -.31, 0), (-.12, -.31, 1), (-.12, -.31, .54), (.03, .52)
+    elif row["pose"] == "seated":
+        foot, top, joint, depth_z = (-.18, -.39, 0), (0, .14, 1), (-.18, -.25, .40), (.12, .72)
+    else:
+        foot, top, joint, depth_z = (-.16, -.12, 0), (-.16, -.12, 1), (-.16, -.12, .32), (-.05, .60)
+    return {name: actor_point(row, point) for name, point in {
+        "base": foot, "top": top, "joint": joint,
+        "left": (-.50, *depth_z), "right": (.50, *depth_z),
+    }.items()}
 
 
 def camera_basis(azimuth, elevation):
@@ -162,7 +190,15 @@ def solve_layout(spec):
     if height_pin is not None:
         height_pin = number(height_pin, "height_mm", positive=True)
     rows = scene_objects(spec)
-    world = {name: list(corners(row)) for name, row in rows.items()}
+    world = {}
+    for name, row in rows.items():
+        if row.get("top_visible", True):
+            world[name] = list(corners(row))
+        else:
+            if elevation >= 65:
+                raise LayoutError(f"{name}: cropped actor landmarks require a view below 65 degrees")
+            marks = actor_landmarks(row)
+            world[name] = [marks["base"], marks["joint"]]
     all_world = [point for group in world.values() for point in group]
     target = list(coordinates(settings["target_mm"], 3, "target_mm")) if "target_mm" in settings else center(all_world)
     basis = camera_basis(azimuth, elevation)

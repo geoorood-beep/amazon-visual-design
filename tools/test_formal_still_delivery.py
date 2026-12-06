@@ -269,7 +269,10 @@ class FormalStillDeliveryTest(unittest.TestCase):
                 "spatial": spatial, "scene_points": {name: {"pixel": pixel} for name, pixel in points.items()},
                 "sources": [self.file_ref(self.geometry)]}
 
-        self.write_lock()
+        self.write_lock(rules_version="3.71")
+        task = self.task_path.read_text(encoding="utf-8")
+        self.task_path.write_text(task.replace(f"rules_version: {product_lock.RULES_VERSION['style']}",
+                                               "rules_version: 3.71"), encoding="utf-8")
         data = json.loads(self.lock_path.read_text(encoding="utf-8"))
         row = data["units"]["P1"]
         row["composition"]["spatial"] = spatial
