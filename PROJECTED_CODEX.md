@@ -1,21 +1,21 @@
 # 正式商品图与分镜的逐镜出图流程
 
-适用于 UTA Video 1.35、UTA Style 3.71 的生成式产品场景。产品、人、宠物和空间参照采用同一镜的坐标、相机、原生画幅和裁切。每一镜保存文字镜头计划、同机位构图底稿、可见遮罩和最终复核。
+适用于 UTA Style 3.73、UTA Video 1.37 的正式生成式商品场景。每张图保存同 SKU 的 360° 模型指纹、机位、构图底稿、可见遮罩、生成回执和成图复核。固定产品层和合成回执用于支持的旧任务。
 
 ## 生成前
 
-1. 用 `product_library.py --lookup` 按 SKU 查锁定配置、批准尺寸、STEP、外观、部件和功能证据。归档已存在但缺批准索引的 SKU 会报告库内路径并暂停该款正式签收。需要沿用已审核场景流程时可显式加载[同款试点参考](PRODUCT_LOCK.md#批准的试点参考)，再为本镜重新检查几何。
-2. 先写本镜动作和站位，再写放样参数。用毫米填写产品整机、人物体高和宠物肩高，安排人和宠物各自的地面站位，设画幅和机位意图。调用对应入口 `design`。布局工具按各主体实际尺寸和距离求取景，保留站位，不靠放大缩小产品凑画面。Blender 从同款装配绘制同一机位的产品、人宠占位和地面初稿，输出可查看的 `draft.png`、固定相机和可量测坐标。对着初稿调整镜头叙事或站位后，生成同一个画幅的底图和产品层。
-3. `design` 写入新产品锁及正式投影。底稿里的 `points`、`spans` 和 `contacts` 进入该图位的 `composition.spatial`。在简报的 `details` 中继续登记需核对的特征，连同资产批准版本一起锁定。Video 的原脚本镜头记录返回的 `scene_actors`，例如 `["human","pet"]`。Style 同时读取正式任务卡。
-4. Video 用 `gate_video.py static-pre --mode projected_codex` 检查设计底稿、实际输入和画幅。Style 用 `scripts/image25.py edit` 读取原任务和新产品锁，再将相机、留位、地面与可见人宠坐标带入场景底图的提示。用 Codex 图像模型生成底图和同机位透明产品层。保留真实底图回执。
+1. 用 `product_library.py --lookup` 查准确 SKU、配置、批准尺寸、部件和状态证据。`design` 读取私有产品库登记的 360° GLB，同款模型欠缺或指纹不同会退回。试点场景仍可作风格参考。
+2. 先写本镜动作、站位、相机和画幅。用毫米记录整机与人物、宠物的参照尺度，安排他们的地面站位。Blender 从登记模型绘制当镜的产品、人物和宠物占位及地面，生成 `draft.png`。在底稿上检查视角、位置、遮挡和绝对尺寸。批准的产品细节、功能状态和所需可见性写入简报与产品锁。
+3. 按锁定顺序把当镜底稿、同款细节和风格参考送入图像模型。Style 用 `scripts/image25.py edit` 读取原任务和新锁单，按本镜相机、画幅和地面接触生成一个包括产品、人宠和环境的完整画面。Video 的 `static-pre` 核对本镜实际输入。两边都保留真实生成回执和原尺寸 PNG。九张历史机位可以补充细节，任意角度由本镜的 360° 模型参考确定。
 
 ```bash
-# UTA Video；UTA Style 使用 python3 tools/check_set.py design 加相同的参数
-python3 tools/gate_video.py design --lock plan.json --unit S01 --brief S01-brief.json \
-  --scene same-sku.blend --out designs/S01
+python3 tools/check_set.py design --lock plan.json --unit S1 --brief S1-brief.json --out designs/S1
+python3 tools/check_set.py --task task.md --product-lock designs/S1/designed-lock.json --emit task_v1.md
 ```
 
-简报 `schema` 填 `uta-shot-design/v1`，提供 `dimensions_mm`（宽、深、高，按批准配置）、`frame`、`camera`（视角、俯仰、透视及画面边距）、`subjects`（角色、相对产品的地面站位、外包尺寸）和 `product_objects`（保存场景里的装配物体名）。有部件验收时，`parts` 把产品锁的部件键映射到对应三维物体。设计产物使用输入场景的装配几何，产品原尺寸不会由生成器重新决定。
+简报 `schema` 填 `uta-shot-design/v1`，提供批准的整机 `dimensions_mm`（宽、深、高）、`frame`、`camera` 和 `subjects`。有部件验收时，用 `parts` 把部件键映射到登记模型里的三维物体，`details` 关联批准的配件图、刻度、丝印和功能状态。`design` 收集本镜模型和构图证据，图像模型读取同机位参考图。
+
+Style 场景母版的 `canvas` 要与锁定画幅一致。无叠字分镜把 `headline`、`subtitle`、`hero_number` 和 `text_area` 写为 `none`，生成画面保留产品原厂字样。
 
 
 | 记录 | 字段 |
@@ -25,15 +25,15 @@ python3 tools/gate_video.py design --lock plan.json --unit S01 --brief S01-brief
 | `contacts` | 成对登记主体与地面的同一接触位置。产品及每类入镜人物或宠物至少有一对。 |
 | `details` | 沿同 SKU 使用稳定特征键。每项指向 `part` 遮罩、锁定参考 `asset_id`、`visible`，并登记精确 `text` 或 `appearance`。需要看清的部件和功能证据一并定位。 |
 
-## 合成与独立复核
+## 原图签收与独立复核
 
-1. `scene_geometry.py compose-projection --background <底板> --layer <同机位透明产品层>` 按本镜可见 CAD 遮罩合成 `placed.png`，保存 `placement.json`。三个图层使用同一原生画幅，产品层覆盖应露出的区域，可另交 `--foreground` 表示同镜前景遮挡。
-2. 复核者在最终合成图独立量测。每个实际可见产品或部件以完整原生画幅勾画二值 P5 PGM 遮罩。观察记录的 `points` 填可见点的原生像素坐标；`details` 填可见特征的 `crop`（左、上、右、下）和实际读到的 `text` 或观察到的 `appearance`。自然不可见的地标或特征填 `null`。刻度、丝印和外观需要实际读图；数值程序比较独立标注与原计划。
-3. `scene_geometry.py review-projection --image <placed.png> --composite <placement.json> --observations <审查观察.json> --mask 名称=路径` 输出正式几何结果。Video 另提交原 `--preflight`；正式生成回执同时写计划指纹和静态预检引用。正式闸门对同一张成图重算轮廓相交比、尺寸、位置、部件比例、空间点和接触，检查底板确是原生成回执记录的文件。轮廓相交比至少 85%，整机投影宽高误差各不超过 6%。灯色等状态变化按产品证据独立验收。
+1. 在原始成图上独立勾画二值 P5 PGM 遮罩。观察记录的 `points` 填实际像素坐标，`details` 填实际特征局部 `crop`（左、上、右、下）及读到的 `text` 或实见 `appearance`。自然不可见的地标或特征填 `null`。
+2. 用 `scene_geometry.py review-projection --image <原图.png> --observations <审查观察.json> --mask 名称=路径` 记录正式几何结果。Video 另交原 `--preflight`。完整原图、生成回执及独立复核必须绑定同一图位、计划和文件指纹。整机投影宽高误差各不超过 6%，轮廓相交比至少 85%。同时核对产品位置、部件相对比例、人宠尺度、地面接触和批准状态。
+3. Style 的 Image25 原始清单标记 `WHOLE_SCENE_REDRAW` 和 `PENDING_GEOMETRY_REVIEW`。手工生图的 `verified_ui` 回执也要记录实际有序参考和原始 PNG，附真实任务证据。两种回执的 `scene_geometry` 均填 `finish: whole_scene_redraw` 和原计划的 `plan_sha256`。交付使用通过验收的原生尺寸场景母版，签收沿用模型原始 PNG 字节。
 4. 逐张过关后验整组。Video 的跨镜比较绑定两张已审核的分镜及独立对照证据，并核对同一部件再次进入视野时的样式。Style 对同组图位核对稳定特征、可读文字和状态外观。跨镜计划允许有产品库证据的状态切换，物理结构、按钮、刻度和文字沿用同款。后续若使用已过检静帧做动态片段，动态有单独验收。
 
 ## 失败后的自动重试
 
-正式任务从原任务、产品锁和已保存底稿开始。可运行 `python3 tools/repair_loop.py --task <原任务> --lock <产品锁> --out <新目录> --adapter <本地执行器> --max-attempts 3`，也可从正式入口使用 `repair` 子命令。执行器接收本次失败原因、逐镜投影、输入顺序及预检，提供真实生图回执、合成、独立复核和成图。每轮保留已过检镜头，只重试失败图位。整组验收后才登记通过，达到尝试次数仍未通过的保留失败记录。
+正式任务从原任务、产品锁和已保存底稿开始。用 `python3 tools/check_set.py repair --task <原任务> --lock <产品锁> --out <新目录> --adapter <本地执行器> --max-attempts 3`。执行器接收失败原因、逐镜投影、输入顺序和预检，返回该镜新的完整成图、实际生成回执及独立复核。每轮保留过检镜头，重绘失败图位。达到尝试次数仍未过检时，保留失败记录。
 
 自动重试依赖能完成实际生图和独立复核的执行器。Codex 对话内置图像模型本身未提供给这个脚本直接调用的接口；在 Codex 对话中由当前会话完成这些操作和复测。执行器接收 `REQUEST.json` 的确切字段和回传格式见脚本。

@@ -121,6 +121,11 @@ def validate_composition(data, unit_id, plan=None):
         key for key in unit.get("references", ())
         if data["assets"][key]["role"] in PART_ROLES
     }
+    redraw = data.get("workflow") == "style" and plan and plan.get("finish") == "whole_scene_redraw"
+    if redraw:
+        guide_id = plan["guide"]["id"]
+        if guide_id in unit["references"] and data["assets"][guide_id]["role"] == "scene":
+            references.add(guide_id)
     ref = value.get("dimensions_ref")
     _need(_text(ref) and ref in references, unit_id, "attach the exact dimension source in the product references")
     catalog = data.get("_catalog_dimensions_mm")
@@ -147,6 +152,8 @@ def validate_composition(data, unit_id, plan=None):
     _need(_positive_pixels(frame), unit_id, "record native frame width and height")
     _need(isinstance(crop, list) and len(crop) == 4 and all(type(n) is int for n in crop)
           and _contains([0, 0, *frame], crop), unit_id, "record a valid delivery crop in native pixels")
+    if redraw:
+        _need(crop == [0, 0, *frame], unit_id, "whole-scene redraw is reviewed and delivered at its native frame")
     parts = value.get("parts")
     _need(isinstance(parts, dict) and (bool(parts) or _text(value.get("no_parts_reason"))),
           unit_id, "register critical parts or document why the product has none")

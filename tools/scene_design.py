@@ -6,10 +6,10 @@ from pathlib import Path
 import subprocess
 import sys
 
-from product_library import load_product_library
+from product_library import load_product_library, read_model_360
 from scene_geometry import (
     DESIGN_SCHEMA, GeometryError, _blender, _dimensions, _frame, _json, _keyed, _load_cli_data,
-    _ordered_inputs, _prepare, _reference, _require, _write_json,
+    _ordered_inputs, _prepare, _reference, _require, _write_json, whole_redraw_enabled,
 )
 from spatial_review import enabled
 
@@ -35,7 +35,10 @@ def design(args):
     unit = data["units"].get(args.unit)
     _require(isinstance(unit, dict) and unit.get("route") == "reference",
              "the design stage needs a planned reference unit with a same-SKU product")
-    _require(args.scene.is_file() and args.scene.suffix.lower() == ".blend", "choose the product assembly .blend")
+    redraw = whole_redraw_enabled(data)
+    if not redraw:
+        _require(args.scene and args.scene.is_file() and args.scene.suffix.lower() == ".blend",
+                 "choose the product assembly .blend")
     _require(not args.out.exists(), "choose a new shot design directory")
 
     brief = _json(args.brief)
@@ -54,11 +57,26 @@ def design(args):
     library = load_product_library(data["sku"], args.product_library, configuration=data["configuration"],
                                    baseline_version=data["baseline_version"], pin=data.get("library"))
     if library:
+        if redraw and "library" not in data:
+            data["library"] = library.pin
         library.verify_lock(data)
         approved = library.dimensions_mm or {}
         if "assembled" in approved:
             _require(dimensions == approved["assembled"], "brief dimensions differ from the approved GitHub SKU")
+    model = read_model_360(library) if redraw else None
+    if model is not None:
+        model_path = Path(model["render_glb"]["path"])
+        _require(args.scene is None or args.scene.resolve() == model_path,
+                 "whole-scene redraw imports the registered 360° product model")
+        _require(not any(entry.startswith("model-360=") for entry in args.source),
+                 "the model-360 source comes from the approved catalog")
+        args.source = [*args.source, f"model-360={model_path}"]
+        source_scene = model_path
+    else:
+        source_scene = args.scene.resolve()
     guide_id = args.guide_id or f"{args.unit}-draft"
+    if redraw:
+        composition.setdefault("dimensions_ref", guide_id)
     _require(guide_id not in data["assets"], "choose a new scene draft asset ID")
     refs = _ordered_inputs(data, args.unit)
     extras = _keyed(args.source, "source")
@@ -75,8 +93,10 @@ def design(args):
     scene_out = args.out / "blocking"
     worker = Path(__file__).with_name("design_blender.py")
     command = [_blender(args.blender), "--background", "--factory-startup", "--disable-autoexec",
-               str(args.scene.resolve()), "--python-exit-code", "74", "--python", str(worker), "--",
+               *([] if redraw else [str(source_scene)]), "--python-exit-code", "74", "--python", str(worker), "--",
                "--spec", str(request), "--out", str(scene_out)]
+    if redraw:
+        command.extend(["--model", str(source_scene)])
     run = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     if run.returncode:
         raise GeometryError("Blender shot design failed:\n" + "\n".join(run.stdout.splitlines()[-15:]))
@@ -91,7 +111,7 @@ def design(args):
         camera=blocking["camera"], frame=blocking["frame"], crop=brief.get("crop", [0, 0, *brief["frame"]]),
         anchors=blocking["anchors"], spatial={**blocking["spatial"], "details": details},
     )
-    unit["scene_context"] = "scene"
+    unit["scene_context"] = unit.get("scene_context", "scene") if redraw else "scene"
     unit["scene_actors"] = blocking["actors"]
     data["assets"][guide_id] = {
         "id": guide_id, "version": data["baseline_version"], "role": "scene", **guide,
@@ -101,7 +121,7 @@ def design(args):
         "schema": DESIGN_SCHEMA, "sku": data["sku"], "configuration": data["configuration"],
         "baseline_version": data["baseline_version"], "unit": args.unit,
         "brief": _reference(args.brief), "blocking": _reference(scene_out / "design.json"),
-        "source_scene": _reference(args.scene), "scene": scene, "guide": {"id": guide_id, **guide},
+        "source_scene": _reference(source_scene), "scene": scene, "guide": {"id": guide_id, **guide},
     })
     data.pop("_directory")
     data.pop("_catalog_reference_hashes", None)
@@ -116,7 +136,7 @@ def design(args):
         lock=working, unit=args.unit, scene=Path(scene["path"]), out=args.out / "projection",
         camera_name=blocking["camera_name"], guide_id=guide_id, dimensions_mm=dimensions,
         product_object=blocking["product_objects"], product_frame=blocking.get("product_frame"),
-        product_collection=None, design=receipt, blender=args.blender, source=args.source,
+        product_collection=None, design=receipt, blender=args.blender, source=args.source, catalog_model=model,
         part=[f'{name}={",".join(names)}' for name, names in blocking["parts"].items()],
     )
     prepared = _prepare(options)
@@ -132,7 +152,7 @@ def main(argv=None):
     parser.add_argument("--lock", required=True, type=Path)
     parser.add_argument("--unit", required=True)
     parser.add_argument("--brief", required=True, type=Path)
-    parser.add_argument("--scene", required=True, type=Path, help="validated same-SKU product assembly .blend")
+    parser.add_argument("--scene", type=Path, help="validated same-SKU .blend for historical versions")
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--guide-id", help="override the generated per-unit draft asset ID")
     parser.add_argument("--source", action="append", default=[], help="source CAD file as ID=PATH, repeatable")

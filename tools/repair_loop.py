@@ -123,6 +123,8 @@ class FormalGate:
             "plan": {"path": str(check_file(data, data["units"][unit]["scene_geometry"]["plan"])),
                      "sha256": data["units"][unit]["scene_geometry"]["plan"]["sha256"]},
         }
+        if plan.get("finish") == "whole_scene_redraw":
+            payload["finish"] = plan["finish"]
         if self.workflow == "video":
             receipt = self.api.check_static_pre(self.doc, lock, unit, PROJECTED, inputs,
                                                 product_library=self.library)
@@ -142,7 +144,7 @@ class FormalGate:
         return payload
 
     def split_style_exports(self, data, selected):
-        from product_lock import check_exports
+        from product_lock import check_exports, whole_scene_reference
         from review_form import expected_export_size, image_dimensions
 
         by_slot = {card.slot: card for card in self.cards[2]}
@@ -150,12 +152,12 @@ class FormalGate:
         for sid, row in selected.items():
             approvals = row.get("exports", [])
             card = by_slot[sid]
-            expected = 2 if card.kind == "screen" else 1
+            expected = 2 if card.kind == "screen" and not whole_scene_reference(data, row) else 1
             if not isinstance(approvals, list) or len(approvals) != expected:
                 raise RepairError(f"{sid}: missing or unexpected export variants")
             mapping[sid] = [check_file(data, record["artifact"]) for record in approvals]
             labels = ("电脑端 1464×600", "手机端 600×450") if expected == 2 else ("",)
-            sizes = [expected_export_size(card, label) for label in labels]
+            sizes = [expected_export_size(card, label, data) for label in labels]
             if any(sizes) and sorted(map(image_dimensions, mapping[sid])) != sorted(sizes):
                 raise RepairError(f"{sid}: exported image dimensions differ from the required sizes {sizes}")
         check_exports({**data, "units": selected}, mapping)

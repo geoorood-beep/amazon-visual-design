@@ -24,6 +24,12 @@ CLEAN_PLATE_INSTRUCTIONS = (
     'Leave the planned product position empty for placement of the verified product layer. '
     'Use the product references only to understand the reserved area and scene context.'
 )
+WHOLE_SCENE_INSTRUCTIONS = (
+    'Photograph a new, complete scene in one image, including the specified product, '
+    'room, people and pets. Redraw the product from the same-camera 360-degree model guide. '
+    'Preserve the scale, orientation, placement, silhouette, visible controls and factory markings. '
+    'Give the steel, water, fur and room shared lighting, reflections, shadows, depth and occlusion.'
+)
 
 
 def digest(data):
@@ -98,24 +104,31 @@ def multipart(fields, images):
     return b''.join(parts), 'multipart/form-data; boundary=' + boundary, sources
 
 
-def clean_plate_prompt(plan, composition):
+def projected_prompt(plan, composition):
     width, height = plan['frame']
     bounds = ', '.join(str(value) for value in plan['targets']['product'])
+    redraw = plan.get('finish') == 'whole_scene_redraw'
     lines = [
-        CLEAN_PLATE_INSTRUCTIONS,
+        WHOLE_SCENE_INSTRUCTIONS if redraw else CLEAN_PLATE_INSTRUCTIONS,
         f"Use the locked camera angle {plan['camera']} and product orientation {plan['view']} in a {width}×{height} frame.",
-        f"Maintain the support surface ({composition['support']}) beneath the reserved product bounds [{bounds}].",
+        f"Maintain the support surface ({composition['support']}) beneath the product bounds [{bounds}].",
         'All guide coordinates are native pixels measured from the top-left corner. Do not draw guide marks.',
     ]
+    kinds = {'human', 'pet', 'ground', 'product'} if redraw else {'human', 'pet', 'ground'}
     for name, point in sorted(plan['spatial']['points'].items()):
         kind = point['kind']
-        if kind in {'human', 'pet', 'ground'} and point['visible']:
+        if kind in kinds and point['visible']:
             x, y = plan['scene_points'][name]['pixel']
             lines.append(f'Keep the {kind} landmark {name} at ({x:.1f}, {y:.1f}).')
     for subject, support in plan['spatial']['contacts']:
         kind = plan['spatial']['points'][subject]['kind']
-        if kind in {'human', 'pet'}:
+        if kind in kinds:
             lines.append(f'Keep {subject} in physical contact with {support} as shown in the guide.')
+    if redraw:
+        for name, detail in plan['spatial']['details'].items():
+            if detail['visible']:
+                aspects = [detail[key] for key in ('appearance', 'text') if key in detail]
+                lines.append(f'Keep the approved feature {name} as shown: {"; ".join(aspects)}.')
     return '\n'.join(lines)
 
 
@@ -169,6 +182,7 @@ def main():
     sources = []
     lock = None
     placement_background = False
+    redraw = False
     if args.command == 'edit':
         if len(args.image) > 16:
             raise ValueError('本入口最多16张参考图')
@@ -190,9 +204,10 @@ def main():
             if projected and scene_plan['frame'] != list(expected):
                 raise ValueError('本次 --size 必须与锁定投影的画幅一致')
             unit = lock['units'][args.unit]
-            placement_background = projected and bool(scene_plan.get('spatial'))
-            if placement_background:
-                prompt += '\n\n' + clean_plate_prompt(scene_plan, unit['composition'])
+            redraw = projected and scene_plan.get('finish') == 'whole_scene_redraw'
+            placement_background = projected and bool(scene_plan.get('spatial')) and not redraw
+            if redraw or placement_background:
+                prompt += '\n\n' + projected_prompt(scene_plan, unit['composition'])
                 fields['prompt'] = prompt
             approved_inputs = check_inputs(lock, args.unit, args.image)
             if unit['route'] not in ('reference', 'product_composite'):
@@ -219,7 +234,9 @@ def main():
         manifest.update(product_lock=str(args.product_lock.resolve()), product_lock_unit=args.unit)
         if args.task:
             manifest['task'] = str(args.task.resolve())
-    if placement_background:
+    if redraw:
+        manifest['output_role'] = 'WHOLE_SCENE_REDRAW'
+    elif placement_background:
         manifest['output_role'] = 'PLACEMENT_BACKGROUND'
     def log():
         (output/'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2))
@@ -243,6 +260,10 @@ def main():
         if lock is not None:
             submission = {'backend': 'image25', 'id': rid, 'inputs': sources,
                           'output': {'path': str(image_path), 'sha256': manifest['output_sha256']}}
+            if redraw:
+                submission['scene_geometry'] = {
+                    'finish': 'whole_scene_redraw', 'plan_sha256': unit['scene_geometry']['plan']['sha256'],
+                }
             check_submission(lock, args.unit, submission, allow_pending_projection_review=True)
             if projected:
                 manifest['status'] = 'PENDING_GEOMETRY_REVIEW'

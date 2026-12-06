@@ -30,7 +30,7 @@ import sys
 
 from product_lock import (LockError, RULES_VERSION, STYLE_GEOMETRY_VERSIONS, STYLE_RULE_VERSIONS,
                           STYLE_SPATIAL_VERSIONS,
-                          load_lock, style_scene_plan)
+                          load_lock, style_scene_plan, whole_scene_reference)
 from usage_model import load_usage, requirement
 import style_product
 
@@ -398,7 +398,7 @@ def load_views(path):
     return rows
 
 
-def load_product_views(root, product, override=None, *, source=None):
+def load_product_views(root, product, override=None, *, source=None, require_registered=True):
     """Use the approved catalog when found and keep the local route after absence."""
     path = os.path.join(root, "products", product, "ref_views.csv")
     if source is None:
@@ -426,7 +426,7 @@ def load_product_views(root, product, override=None, *, source=None):
             library.resolve(asset_id)
             rows.append({"path": f"product-library:{library.sku}/{asset_id}", "view": view, "cameras": [camera],
                          "parts": parts, "checked": True, "state": state})
-        if not rows:
+        if not rows and require_registered:
             raise TaskError(f"{library.sku}: approved library has no compatible Style camera references")
         return rows, library
     rows = load_views(path)
@@ -613,6 +613,10 @@ def chosen_ref(card, views, reference_state=None):
 def reference_state(card, pools):
     unit = (pools or {}).get("product_lock_units", {}).get(card.slot, {})
     return unit.get("structure_state", card_state(card))
+
+
+def is_redraw_card(card, pools):
+    return card.slot in (pools or {}).get("redraw_slots", ())
 
 
 def product_ref_line(card, ref):
@@ -828,19 +832,20 @@ def check_card_v2(card, views, pools=None, evidence=None, grants=None, claims=No
         errs.append(style_error)
     kind = card.kind
     library = (pools or {}).get("product_library")
+    redraw = is_redraw_card(card, pools)
     if library and (card.is_image or kind == "main"):
         ref = product_ref_path(card)
         state = reference_state(card, pools)
         if ref and ref != "none" and not any(row["path"] == ref and row["state"] == state for row in views):
             errs.append(f"{ref}: use an active {library.sku} library asset for the card's product state")
-        if not any(row["state"] == state for row in views):
+        if not redraw and not any(row["state"] == state for row in views):
             errs.append(f"{library.sku}: no active product reference for {state}")
-        if library.sku != style_product.SKU and card.is_image:
+        if not redraw and library.sku != style_product.SKU and card.is_image:
             view, camera = card.f("product_view"), card.f("camera")
             if not any(row["state"] == state and row["view"] == view and camera in row["cameras"] and
                        (ref in ("", "none") or row["path"] == ref) for row in views):
                 errs.append(f"{library.sku}: no approved reference for {view}/{camera}/{state}")
-        if library.sku == style_product.SKU and (card.f("product_view"), card.f("camera")) == ("side_three_quarter", "eye_level"):
+        if not redraw and library.sku == style_product.SKU and (card.f("product_view"), card.f("camera")) == ("side_three_quarter", "eye_level"):
             if not any(row["state"] == state and row["view"] == "side_three_quarter" and
                        "eye_level" in row["cameras"] for row in views):
                 errs.append("PW002-S: V07 已停用，侧 45° 平视缺批准的同机位参考")
@@ -905,6 +910,8 @@ def check_card_v2(card, views, pools=None, evidence=None, grants=None, claims=No
     if view == "cutaway" and not [r for r in views if r["view"] == "cutaway"]:
         errs.append("cutaway 只有 ref_views.csv 登记了 cutaway 那一行（真实结构图或拆解照片）才能用（1.4）")
     parts = set(p for r in views for p in r["parts"])
+    if redraw:
+        parts.update(pools["product_lock_units"][card.slot]["composition"]["parts"])
     if focus != "whole" and focus not in parts:
         errs.append("focus=%s 不在任何产品参考图的 parts 里（%s）；谁也没拍过的部位不画（1.4）"
                     % (focus, ";".join(sorted(parts))))
@@ -1743,17 +1750,20 @@ def compile_card(card, pools=None):
                     val = join_sentence(val, EFFECT_TEXT[effect].replace("{accent}", (pools or {}).get("accent", DEFAULT_ACCENT)))
                     if parts:
                         val = join_sentence(val, "Internal parts that may be shown: %s; show nothing else inside." % ", ".join(parts))
-                bits = [SHOT_TEXT[f["shot_size"]].format(focus=focus_label(f["focus"])),
-                        VIEW_TEXT[f["product_view"]],
-                        ("The sharpest point of the picture is %s." % focus_label(f["focus"]))
-                        if f["focus"] != "whole" else "The whole product is in sharp focus.",
-                        CAMERA_TEXT[f["camera"]], REF_ONLY_TEXT]
+                redraw = is_redraw_card(card, pools)
+                focus_description = (f"The sharpest point of the picture is {focus_label(f['focus'])}."
+                                     if f["focus"] != "whole" else "The whole product is in sharp focus.")
+                if redraw:
+                    bits = [focus_description, "Use this shot's 360-degree model draft for the exact camera, framing and product pose."]
+                else:
+                    bits = [SHOT_TEXT[f["shot_size"]].format(focus=focus_label(f["focus"])),
+                            VIEW_TEXT[f["product_view"]], focus_description, CAMERA_TEXT[f["camera"]], REF_ONLY_TEXT]
                 lens = card.f("lens", "standard").strip() or "standard"
                 if lens in LENS_TEXT:
                     bits.append(LENS_TEXT[lens])
                 if card.refs.get("anchor", "").split("|")[0].strip().lower() not in ("", "none"):
                     own = lens_anchor(card, pools)
-                    bits.append(CASE_LIGHT_TEXT if own and not own[2] else CASE_CAMERA_TEXT)
+                    bits.append(CASE_LIGHT_TEXT if redraw or own and not own[2] else CASE_CAMERA_TEXT)
                 ref = chosen_ref(card, (pools or {}).get("views"), reference_state(card, pools))
                 if (ref and not (pools or {}).get("formal_lock")
                         and ref["view"] != f["product_view"] and f["product_view"] in VIEW_LABEL):
@@ -1782,7 +1792,8 @@ def compile_card(card, pools=None):
                 if looks:
                     tag = "Expression (anthropomorphic on purpose, still real fur and anatomy)"                         if expression_level(card, pools, "拟人") else "Expression"
                     val = join_sentence(val, "%s: %s." % (tag, "; ".join(looks)))
-        if key == "refs" and (image or (pools or {}).get("product_library") and card.kind == "main"):
+        if key == "refs" and not is_redraw_card(card, pools) and (
+                image or (pools or {}).get("product_library") and card.kind == "main"):
             ref = chosen_ref(card, (pools or {}).get("views"), reference_state(card, pools))
             if ref:
                 if (pools or {}).get("product_library") and not any(l.strip().startswith("product:") for l in extra):
@@ -1916,6 +1927,17 @@ def formal_product_lock(version, header, cards, lock_path=None, *, execution_uni
     lock["_style_scene_units"] = {card.slot for card in cards if card_needs_scene_geometry(card)}
     lock["_style_scene_actors"] = {card.slot: actors for card in cards if (actors := card_scene_actors(card))}
     lock["_style_scene_plans"] = {}
+    from scene_geometry import whole_redraw_enabled
+
+    if whole_redraw_enabled(lock):
+        for card in cards:
+            scene = card.slot in lock["_style_scene_units"] or (
+                card.is_image and not card.is_none("scene") and card.f("scene_id") not in WHITE_STUDIO_SCENES)
+            unit = units[card.slot]
+            if scene and unit["route"] == "reference" and not whole_scene_reference(lock, unit):
+                raise TaskError(f"{card.slot}: 先用同款 360° 模型准备本镜，再提交完整场景重绘")
+            if scene:
+                lock["_style_scene_units"].add(card.slot)
     for card in cards:
         unit = units[card.slot]
         if card.f("product") != header["product"]:
@@ -2030,8 +2052,11 @@ def run(task_path, emit=None, views_path=None, root=".", state=None, out=sys.std
             p("EMIT %s（v1 原样）  下一步：python tools/check_card.py --task %s" % (emit, emit))
         return 0
 
+    redraw_slots = {slot for slot, unit in lock["units"].items() if whole_scene_reference(lock, unit)} if lock else set()
     try:
-        views, library = load_product_views(root, product, views_path, source=product_source)
+        views, library = load_product_views(
+            root, product, views_path, source=product_source,
+            require_registered=any((card.is_image or card.kind == "main") and card.slot not in redraw_slots for card in cards))
     except (OSError, ValueError, TaskError) as e:
         p("TASK ERROR: %s" % e)
         return 2
@@ -2086,6 +2111,7 @@ def run(task_path, emit=None, views_path=None, root=".", state=None, out=sys.std
     import product_model
     pools["product_library"] = library
     pools["sku"] = sku
+    pools["redraw_slots"] = redraw_slots
     pools["product_lock_units"] = lock["units"] if lock else {}
     pools["model_ready"] = not library and product_model.is_ready(root, product)
     pools["model"] = None if library else product_model.load_model(root, product)

@@ -265,17 +265,24 @@ def next_form(folder):
 
 
 def formal_images(lock, cards, folder):
-    """Use the actual deliverable paths and check the two sizes of every A+ screen."""
-    from product_lock import LockError, check_exports
+    """Use the approved raw scene master or the requested listing exports."""
+    from product_lock import LockError, check_exports, check_file, whole_scene_reference
 
     chosen = {}
-    for card in cards:
-        images = card_images(card, folder)
-        expected = 2 if card.kind == "screen" else 1
-        if len(images) != expected:
-            raise check_set.TaskError("%s 正式成图缺失，A+ 整屏需有电脑端和手机端两个版本" % card.slot)
-        chosen[card.slot] = images
     try:
+        for card in cards:
+            unit = lock["units"][card.slot]
+            if whole_scene_reference(lock, unit):
+                approvals = unit.get("exports")
+                if not isinstance(approvals, list) or len(approvals) != 1 or not isinstance(approvals[0], dict):
+                    raise LockError(f"{card.slot}: 需要一张审核通过的原生整图")
+                images = [("整图重绘原稿", str(check_file(lock, approvals[0].get("artifact"))))]
+            else:
+                images = card_images(card, folder)
+                expected = 2 if card.kind == "screen" else 1
+                if len(images) != expected:
+                    raise LockError("%s 正式成图缺失，A+ 整屏需有电脑端和手机端两个版本" % card.slot)
+            chosen[card.slot] = images
         check_exports(lock, {slot: [path for _label, path in images] for slot, images in chosen.items()})
     except LockError as exc:
         raise check_set.TaskError(str(exc)) from exc
@@ -301,7 +308,13 @@ def image_dimensions(path):
         return observed
 
 
-def expected_export_size(card, label):
+def expected_export_size(card, label, lock=None):
+    if lock:
+        from product_lock import whole_scene_reference
+
+        unit = lock["units"][card.slot]
+        if whole_scene_reference(lock, unit):
+            return tuple(unit["composition"]["frame"])
     if card.kind == "main":
         return (3840, 3840)
     if card.kind == "sub":
@@ -323,7 +336,7 @@ def validate_export_size(path, expected):
 
 def package_delivery(delivery_dir, lock, cards, chosen):
     """Stage approved listing bytes and publish the new directory after every digest matches."""
-    from product_lock import check_file
+    from product_lock import check_file, whole_scene_reference
 
     dest = Path(delivery_dir).expanduser().absolute()
     if dest.exists() or dest.is_symlink():
@@ -334,9 +347,10 @@ def package_delivery(delivery_dir, lock, cards, chosen):
         staged.mkdir()
         delivered = []
         for card in cards:
-            if card.kind == "panel":
-                continue
             unit = lock["units"][card.slot]
+            redraw = whole_scene_reference(lock, unit)
+            if card.kind == "panel" and not redraw:
+                continue
             by_path = {check_file(lock, approval["artifact"]): approval for approval in unit["exports"]}
             for label, path in chosen[card.slot]:
                 path = Path(path).resolve()
@@ -345,12 +359,14 @@ def package_delivery(delivery_dir, lock, cards, chosen):
                 approval = by_path.get(path)
                 if approval is None or sha != approval["artifact"]["sha256"]:
                     raise check_set.TaskError("%s 的正式成图在验收后已改变" % path.name)
-                target = staged / path.name
+                target = staged / (f"{card.slot}-redraw.png" if redraw else path.name)
                 with target.open("xb") as fh:
                     fh.write(raw)
-                size = expected_export_size(card, label)
+                size = expected_export_size(card, label, lock)
                 validate_export_size(target, size)
                 entry = {"slot": card.slot, "variant": label, "path": target.name, "size": size, "sha256": sha}
+                if redraw:
+                    entry["finish"] = "whole_scene_redraw"
                 if (unit["route"] == "reference" and unit.get("scene_geometry")
                         and unit.get("composition", {}).get("spatial") and "export_transform" in approval):
                     source = approval["candidate"]
@@ -384,7 +400,7 @@ def build(task_path, report_path=None, out_path=None, link=False, root=ROOT, tem
     if lock:
         for card in cards:
             for label, path in chosen[card.slot]:
-                validate_export_size(path, expected_export_size(card, label))
+                validate_export_size(path, expected_export_size(card, label, lock))
     if out_path:
         m = re.search(r"review_v(\d+)\.html$", out_path)
         round_no = int(m.group(1)) if m else 1

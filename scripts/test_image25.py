@@ -119,7 +119,7 @@ class ClientTests(unittest.TestCase):
             self.assertEqual(blocked['status'], 'BLOCKED')
             self.assertNotIn('product_lock_submission', blocked)
 
-    def test_current_formal_edit_checks_composition_before_authentication_or_request(self):
+    def test_pinned_371_formal_edit_checks_composition_before_authentication_or_request(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             prompt = root / 'prompt.txt'
@@ -135,9 +135,7 @@ class ClientTests(unittest.TestCase):
             with patch.object(sys, 'path', [tools, *sys.path]), \
                  patch('style_product.resolve_product_source', return_value=(None, 'verified-absence')), \
                  patch.object(m, 'credential') as credential, patch.object(m, 'request') as request:
-                from product_lock import RULES_VERSION
-
-                version = RULES_VERSION['style']
+                version = '3.71'
                 lock = {
                     'schema': 'uta-product-lock/v1', 'workflow': 'style', 'rules_version': version,
                     **product, 'product_key': 'sample', 'baseline_approved_by': 'approver', 'producer': 'maker',
@@ -190,6 +188,12 @@ class ClientTests(unittest.TestCase):
             with self.assertRaises(ValueError): m.validate_size(size)
 
     def test_spatial_projected_edit_requests_and_records_a_clean_background(self):
+        self.run_projected_edit(redraw=False)
+
+    def test_whole_scene_projected_edit_requests_full_image_and_binds_run_to_plan(self):
+        self.run_projected_edit(redraw=True)
+
+    def run_projected_edit(self, *, redraw):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             prompt = root / 'prompt.txt'
@@ -208,6 +212,7 @@ class ClientTests(unittest.TestCase):
                                'floor_paw': {'kind': 'ground', 'visible': True},
                                'hidden_paw': {'kind': 'pet', 'visible': False}},
                     'contacts': [['right_paw', 'floor_paw']],
+                    'details': {'control_legend': {'visible': True, 'text': 'MAX'}},
                 },
                 'scene_points': {'right_paw': {'pixel': [575, 790]}, 'floor_paw': {'pixel': [575, 790]}},
             }
@@ -217,6 +222,10 @@ class ClientTests(unittest.TestCase):
                     'assets': {'guide': {'sha256': m.digest(png), 'path': str(reference), 'role': 'scene'}},
                     'units': {'S1': {'route': 'reference', 'references': ['guide'],
                                      'composition': {'frame': [1024, 1024], 'support': 'kitchen floor'}}}}
+            if redraw:
+                plan['finish'] = 'whole_scene_redraw'
+                lock['rules_version'] = '3.73'
+                lock['units']['S1']['scene_geometry'] = {'plan': {'sha256': 'a' * 64}}
             args = ['image25', 'edit', '--product-lock', str(root / 'lock.json'), '--unit', 'S1',
                     '--task', str(root / 'task.md'), '--prompt-file', str(prompt), '--output-dir', str(output),
                     '--image', str(reference)]
@@ -230,7 +239,12 @@ class ClientTests(unittest.TestCase):
                 m.main()
             submitted_prompt = (output / 'prompt.txt').read_bytes()
             self.assertIn(original_prompt.encode(), submitted_prompt)
-            self.assertIn(b'clean background', submitted_prompt)
+            if redraw:
+                self.assertIn(b'complete scene', submitted_prompt)
+                self.assertIn(b'approved feature control_legend as shown: MAX', submitted_prompt)
+                self.assertNotIn(b'planned product position empty', submitted_prompt)
+            else:
+                self.assertIn(b'clean background', submitted_prompt)
             self.assertIn(b'camera angle low_angle', submitted_prompt)
             self.assertIn(b'kitchen floor', submitted_prompt)
             self.assertIn(b'[260, 680, 530, 800]', submitted_prompt)
@@ -241,7 +255,12 @@ class ClientTests(unittest.TestCase):
             log = json.loads((output / 'manifest.json').read_text(encoding='utf-8'))
             self.assertEqual(log['prompt_sha256'], m.digest(submitted_prompt))
             self.assertEqual(log['status'], 'PENDING_GEOMETRY_REVIEW')
-            self.assertEqual(log['output_role'], 'PLACEMENT_BACKGROUND')
+            if redraw:
+                self.assertEqual(log['output_role'], 'WHOLE_SCENE_REDRAW')
+                self.assertEqual(log['product_lock_submission']['scene_geometry'],
+                                 {'finish': 'whole_scene_redraw', 'plan_sha256': 'a' * 64})
+            else:
+                self.assertEqual(log['output_role'], 'PLACEMENT_BACKGROUND')
 
     def test_401_does_not_echo_key_or_retry(self):
         error = urllib.error.HTTPError(m.BASE, 401, 'secret-test', {}, io.BytesIO(b'secret-test'))

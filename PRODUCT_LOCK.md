@@ -1,6 +1,6 @@
 # 两套流程共用的产品保真规范
 
-UTA Style 3.71 和 UTA Video 1.35 共用产品基准。图片的画幅、光影、版式和尺寸照 UTA Style。视频的创意、分镜确认、运动、声音和跨镜审核照 UTA Video。正式成品经过各仓库对应的验收入口。
+UTA Style 3.73 和 UTA Video 1.37 共用产品基准。图片的画幅、光影、版式和尺寸照 UTA Style。视频的创意、分镜确认、运动、声音和跨镜审核照 UTA Video。正式成品经过各仓库对应的验收入口。
 
 ## 一款一份批准基准
 
@@ -77,7 +77,7 @@ python3 tools/product_library.py --visual-release "$RELEASE_ID" --sku "$SKU"
 
 ### UTA Style 正式入口
 
-任务头写 `product_lock: formal` 和 `rules_version: 3.71`。检查、生成和验收都用同一份原始任务和清单。已锁任务可继续按其受支持版本完成。
+任务头写 `product_lock: formal` 和 `rules_version: 3.73`。检查、生成和验收都用同一份原始任务和清单。已锁任务沿用其受支持版本。
 
 ```bash
 python3 tools/check_set.py --task outputs/task.md --product-lock lock.json --emit outputs/task_v1.md
@@ -85,11 +85,11 @@ python3 scripts/image25.py edit --task outputs/task.md --product-lock lock.json 
 python3 tools/review_form.py --task outputs/task.md --product-lock lock.json --report outputs/report.md --delivery-dir outputs/delivery
 ```
 
-示例只有一个图片输入。实际按清单顺序逐个传入 `--image`。用生成清单中的 `product_lock_submission` 写对应图位的 `submission`，并在 `submission_record` 登记原始 `manifest.json` 的文件引用。正式签收前逐个核对待交付图。
+示例只有一个图片输入。按清单顺序逐个传入 `--image`。从原始 `manifest.json` 登记 `product_lock_submission` 和清单文件指纹。3.73 正式商品场景以 `WHOLE_SCENE_REDRAW` 原图完成逐镜复核和签收，构图、实际输入和生成回执对应同一计划。
 
 明确约定合成的图位在签收前运行 `python3 tools/product_lock.py compose-still lock.json S1 --output outputs/master.png --evidence outputs/composite.json`。产品层与背景同画布，产品层用有透明区的 RGBA PNG。狗嘴等遮挡可用同画布 `--foreground` 层，遮挡由独立审核确认。工具复算合成并核母版像素，各最终尺寸逐件签收。
 
-每个图位填 `exports` 数组，列出所有最终图的签收。普通图位的签收用 `candidate` 关联调用回执的输出。组合屏签收用 `parents` 关联已签收的小格。电脑端和手机端分别签收。1K 总览用于看风格和构图，产品小细节以原尺寸局部和实际成品为准。
+每个图位填 `exports`。普通图位用 `candidate` 关联调用回执。3.73 商品场景交付单张原生场景母版，清单记录实际像素和文件指纹。主副图及 A+ 下游尺寸交付另走对应版式流程。组合屏用 `parents` 关联已签收小格，电脑端和手机端分别签收。1K 总览用于看风格和构图，产品细节以原尺寸局部和实际成品为准。
 
 ### UTA Video 正式入口
 
@@ -106,6 +106,6 @@ python3 tools/gate_video.py post manifest.json --product-lock lock.json --delive
 
 ## Codex 商业分镜与图片
 
-人宠同框等高风险静帧走 [Codex 逐图逐镜出图与几何回检](PROJECTED_CODEX.md)。布置、遮挡和产品几何从当镜锁定的三维投影取得，生成后的审核绑定最终图。
+正式商品场景走 [Codex 同机位 360° 模型与整图重绘](PROJECTED_CODEX.md)。布置、遮挡和产品几何来自当镜三维投影，签收绑定图像模型的原始成图。
 
 当前生成式正式产品场景的地标、透明产品层、独立成图和整组验收按[逐图逐镜正式流程](PROJECTED_CODEX.md)执行。

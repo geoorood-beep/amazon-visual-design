@@ -133,8 +133,9 @@ class FormalStillDeliveryTest(unittest.TestCase):
         self.assertIn("composition", error.getvalue())
 
     def test_execution_receives_human_and_pet_from_the_original_card(self):
-        self.write_lock()
+        self.write_lock("3.71")
         task = self.task_path.read_text(encoding="utf-8")
+        task = task.replace(f"rules_version: {product_lock.RULES_VERSION['style']}", "rules_version: 3.71")
         task = task.replace("product_state: assembled", "product_state: assembled\nperson_id: HP02\npet_id: DP01")
         self.task_path.write_text(task, encoding="utf-8")
         with patch("check_set.style_scene_plan", return_value=None) as validate:
@@ -156,7 +157,7 @@ class FormalStillDeliveryTest(unittest.TestCase):
         task = self.task_path.read_text(encoding="utf-8")
         task = task.replace("product_state: assembled", "product_state: assembled\npet: golden retriever")
         current = product_lock.RULES_VERSION["style"]
-        for rules_version in (current, "3.70"):
+        for rules_version in (current, "3.71", "3.70"):
             with self.subTest(rules_version=rules_version):
                 self.task_path.write_text(task.replace(f"rules_version: {current}", f"rules_version: {rules_version}"),
                                           encoding="utf-8")
@@ -168,7 +169,8 @@ class FormalStillDeliveryTest(unittest.TestCase):
                 data["units"]["P1"].pop("source")
                 self.lock_path.write_text(json.dumps(data), encoding="utf-8")
                 with patch("scene_geometry.validate_plan", return_value={"mode": "controlled_render"}):
-                    with self.assertRaisesRegex(product_lock.LockError, "verified controlled render"):
+                    message = "360°" if rules_version == current else "verified controlled render"
+                    with self.assertRaisesRegex(product_lock.LockError, message):
                         check_set.lock_for_execution(self.lock_path, self.task_path, "P1")
                 data["units"]["P1"].update(route="product_composite", source="layer")
 
@@ -243,6 +245,10 @@ class FormalStillDeliveryTest(unittest.TestCase):
     def test_spatial_image25_ships_only_checked_composition_or_proportional_exports(self):
         from locked_composite import composite
 
+        current = product_lock.RULES_VERSION["style"]
+        task = self.task_path.read_text(encoding="utf-8")
+        self.task_path.write_text(task.replace(f"rules_version: {current}", "rules_version: 3.71"), encoding="utf-8")
+
         def write_record(name, value):
             path = self.root / name
             path.write_text(json.dumps(value), encoding="utf-8")
@@ -269,7 +275,7 @@ class FormalStillDeliveryTest(unittest.TestCase):
                 "spatial": spatial, "scene_points": {name: {"pixel": pixel} for name, pixel in points.items()},
                 "sources": [self.file_ref(self.geometry)]}
 
-        self.write_lock()
+        self.write_lock("3.71")
         data = json.loads(self.lock_path.read_text(encoding="utf-8"))
         row = data["units"]["P1"]
         row["composition"]["spatial"] = spatial
@@ -336,6 +342,88 @@ class FormalStillDeliveryTest(unittest.TestCase):
         self.assertEqual(published[0]["native_size"], [256, 256])
         self.assertEqual(published[0]["crop"], desktop_crop)
         self.assertTrue(published[0]["resampled"])
+
+    def test_current_redraw_packages_only_reviewed_raw_native_bytes(self):
+        from types import SimpleNamespace
+
+        def write(name, record):
+            path = self.root / name
+            path.write_text(json.dumps(record), encoding="utf-8")
+            return self.file_ref(path)
+
+        self.write_lock()
+        data = json.loads(self.lock_path.read_text(encoding="utf-8"))
+        row = data["units"]["P1"]
+        data["assets"] = {"draft": {**self.file_ref(self.geometry), "id": "draft", "role": "scene", "version": "v1"}}
+        row.update(scene_context="scene", references=["draft"],
+                   checks={"shape": {"required_visible": False, "assets": ["draft"]}})
+        bounds = [78, 76, 178, 116]
+        mask_path = self.root / "shape.pgm"
+        mask = self.Image.new("L", (256, 256))
+        mask.paste(255, bounds)
+        mask.save(mask_path)
+        spatial = {"points": {}, "spans": {}, "contacts": [], "details": {}}
+        plan = {
+            "mode": "projected_codex", "finish": "whole_scene_redraw", "frame": [256, 256],
+            "dimensions_mm": [300, 200, 100], "targets": {"product": bounds},
+            "guide": {"id": "draft", **self.file_ref(self.geometry)},
+            "projection": write("projection.json", {"masks": {"product": self.file_ref(mask_path)}}),
+            "spatial": spatial, "scene_points": {},
+        }
+        plan_ref = write("plan.json", plan)
+        row["composition"].update(dimensions_ref="draft", spatial=spatial, anchors=[
+            {"name": "table", "source": "measured", "position_mm": [0, 0, 0], "dimensions_mm": [500, 400, 300]},
+        ])
+        receipt = {
+            "backend": "image25", "id": "full-redraw", "inputs": [self.file_ref(self.geometry)],
+            "output": self.file_ref(self.candidate),
+            "scene_geometry": {"finish": "whole_scene_redraw", "plan_sha256": plan_ref["sha256"]},
+        }
+        row["submission"] = receipt
+        row["submission_record"] = write("generated.json", {
+            "status": "PENDING_GEOMETRY_REVIEW", "output_role": "WHOLE_SCENE_REDRAW",
+            "product_lock_unit": "P1", "product_lock_submission": receipt,
+        })
+        reviewer = write("review.json", {
+            "schema": "uta-projected-image-review/v1", "plan_sha256": plan_ref["sha256"],
+            "artifact": self.file_ref(self.candidate), "reviewer": "geometry reviewer",
+            "masks": {"product": self.file_ref(mask_path)}, "observations": {"points": {}, "details": {}},
+        })
+        result = {"schema": scene_geometry.RESULT_SCHEMA, "plan_sha256": plan_ref["sha256"],
+                  "artifact": self.file_ref(self.candidate), "review": reviewer}
+        approval = {
+            "artifact": self.file_ref(self.candidate), "candidate": self.file_ref(self.candidate),
+            "reviewer": "reviewer", "verdict": "pass",
+            "checks": {"shape": {"result": "pass", "evidence": self.file_ref(self.candidate)}},
+        }
+        row["exports"] = [approval]
+
+        def save():
+            row["scene_geometry"] = {"plan": plan_ref, "result": write("result.json", result)}
+            self.lock_path.write_text(json.dumps(data), encoding="utf-8")
+
+        library = SimpleNamespace(reference_hashes=set(), dimensions_mm={"assembled": [300, 200, 100]})
+        with patch("style_product.verify_lock", return_value=(library, "catalog")), \
+                patch("product_library.read_model_360", return_value={}), \
+                patch("scene_geometry.validate_plan", return_value=plan):
+            result["composite"] = write("placement.json", {})
+            save()
+            with self.assertRaisesRegex(check_set.TaskError, "without product layers"):
+                self.build()
+            result.pop("composite")
+            other = self.root / "modified.png"
+            self.Image.new("RGB", (256, 256), (35, 54, 96)).save(other)
+            approval["artifact"] = self.file_ref(other)
+            save()
+            with self.assertRaisesRegex(check_set.TaskError, "reviewed raw full-scene redraw"):
+                self.build()
+            approval["artifact"] = self.file_ref(self.candidate)
+            save()
+            self.build()
+        self.assertEqual((self.delivery / "P1-redraw.png").read_bytes(), self.candidate.read_bytes())
+        produced = json.loads((self.delivery / "manifest.json").read_text(encoding="utf-8"))["files"]
+        self.assertEqual(produced[0]["size"], [256, 256])
+        self.assertEqual(produced[0]["finish"], "whole_scene_redraw")
 
 
 if __name__ == "__main__":

@@ -25,6 +25,8 @@ PREFLIGHT_SCHEMA = "uta-static-preflight/v1"
 CONTROLLED = "controlled_render"
 PROBE = "reference_probe"
 PROJECTED = "projected_codex"
+WHOLE_SCENE_REDRAW = "whole_scene_redraw"
+REDRAW_RULES = {"video": (1, 37), "style": (3, 73)}
 TOLERANCE = 0.06
 PRODUCT_ROUTES = {"reference"}
 RISK_CAMERAS = {"top_down", "overhead", "low_angle", "ultra_low", "ground_level", "wide_angle", "extreme_close"}
@@ -35,6 +37,12 @@ MAX_MASK_PIXELS = 20_000_000
 
 class GeometryError(ValueError):
     """The scene has missing, mismatched or out-of-tolerance geometry evidence."""
+
+
+def whole_redraw_enabled(data):
+    floor = REDRAW_RULES.get(data.get("workflow"))
+    fields = str(data.get("rules_version", "")).split(".")
+    return floor is not None and len(fields) == 2 and all(field.isdecimal() for field in fields) and tuple(map(int, fields)) >= floor
 
 
 def _require(condition, message):
@@ -165,6 +173,9 @@ def _check_design(data, unit_id, plan, directory):
              f"{unit_id}: design draft belongs to another SKU or shot")
     _file(where, design.get("brief"), "original space and camera brief")
     _file(where, design.get("source_scene"), "blocking product assembly")
+    if plan.get("finish") == WHOLE_SCENE_REDRAW:
+        _require(design["source_scene"] == plan["model_360"], f"{unit_id}: draft was not built from the approved 360° model")
+
     _require(design.get("scene") == plan["scene"] and design.get("guide") == plan["guide"],
              f"{unit_id}: commercial scene must use the designed assembly, camera and draft")
     blocking, _ = _json_reference(where, design.get("blocking"), "authored blocking")
@@ -228,6 +239,21 @@ def validate_plan(data, unit_id, required=False):
             validate_rendered_composition(data, unit_id, plan, projection)
         except CompositionError as exc:
             raise GeometryError(str(exc)) from exc
+        if mode == PROJECTED and whole_redraw_enabled(data):
+            _require(plan.get("finish") == WHOLE_SCENE_REDRAW,
+                     f"{unit_id}: formal projected scenes require whole-scene redraw")
+            model = plan.get("model_360")
+            model_path = _file(directory, model, "360° model used for the drafted camera")
+            _require(model_path.suffix.lower() == ".glb" and
+                     plan["sources"].count({"id": "model-360", **model}) == 1,
+                     f"{unit_id}: bind one 360° model to the scene sources")
+            registered = data.get("_catalog_model_360")
+            details = (spatial or {}).get("details", {})
+            _require(details, f"{unit_id}: whole-scene redraw requires product detail review")
+            if registered is not None:
+                _require(model == registered.get("render_glb"), f"{unit_id}: 360° source differs from the approved product")
+                _require(set(registered.get("required_details", ())) <= set(details),
+                         f"{unit_id}: required product details are missing from the review plan")
         expected_inputs = _ordered_inputs(data, unit_id)
         _require(plan.get("inputs") == expected_inputs,
                  f"{unit_id}: scene sources differ from the approved image order or bytes")
@@ -358,6 +384,11 @@ def validate_result(data, unit_id, artifact, required=False, generated_backgroun
     _require(result.get("schema") == RESULT_SCHEMA and result.get("plan_sha256") == envelope["plan"]["sha256"],
              f"{unit_id}: geometry result is for a different plan")
     evidenced = _file(directory, result.get("artifact"), "geometry-tested output")
+    redraw = whole_redraw_enabled(data) and plan.get("finish") == WHOLE_SCENE_REDRAW
+    if redraw:
+        _require("composite" not in result and generated_background is None,
+                 f"{unit_id}: review the original whole-scene generation without product layers")
+
     candidate = evidenced if artifact is None and generated_background is not None else _artifact_reference(data, artifact)
     _require(_sha(candidate) == _sha(evidenced), f"{unit_id}: geometry evidence is for a different image")
     frame = _frame(plan["frame"])
@@ -381,7 +412,8 @@ def validate_result(data, unit_id, artifact, required=False, generated_backgroun
                     plan["spatial"], plan["scene_points"], record.get("observations"), frame, measured)
             except (SpatialError, KeyError, TypeError) as exc:
                 raise GeometryError(f"{unit_id}: {exc}") from exc
-            _verify_projected_composite(plan, result, directory, candidate, generated_background)
+            if not redraw:
+                _verify_projected_composite(plan, result, directory, candidate, generated_background)
 
         try:
             validate_composition(data, unit_id, {**plan, "targets": measured})
@@ -440,6 +472,8 @@ def validate_result(data, unit_id, artifact, required=False, generated_backgroun
     preflight = result.get("preflight")
     validate_preflight(data, unit_id, plan, preflight, required=data.get("workflow") == "video")
     metrics = {"artifact": str(candidate), "width_error_pct": round(width_error * 100, 4), "parts": part_errors, "preflight": preflight}
+    if plan["mode"] == PROJECTED:
+        metrics["height_error_pct"] = round(height_error * 100, 4)
     if plan["mode"] == PROJECTED and spatial_metrics is not None:
         metrics["spatial"] = spatial_metrics
         metrics["reviewed_bounds"] = measured
@@ -544,6 +578,12 @@ def _prepare(args):
         guide = next((item for item in inputs if item["id"] == args.guide_id), None)
         _require(guide is not None, "the same-shot guide must be among the locked inputs")
         plan.update(mode=PROJECTED, guide=guide)
+        if whole_redraw_enabled(data):
+            registered = getattr(args, "catalog_model", None)
+            _require(isinstance(registered, dict), "use scene_design to import the approved SKU 360° model")
+            data["_catalog_model_360"] = registered
+            plan.update(finish=WHOLE_SCENE_REDRAW, model_360=registered["render_glb"])
+
         if enabled(data):
             _require(getattr(args, "design", None) is not None, "prepare the physical shot with scene_design first")
             plan["design"] = _reference(args.design)
@@ -643,6 +683,7 @@ def _compose_projection(args):
     data, unit = _unit_args(args)
     plan = validate_plan(data, args.unit, required=True)
     validate_image_route(plan, PROJECTED)
+    _require(not whole_redraw_enabled(data), "whole-scene redraw disallows product layer composition")
     _require(plan.get("spatial"), "locked product placement requires the spatial projection plan")
     _require(not args.out.exists(), "choose a new output directory")
     receipt = {"schema": "uta-projected-composite/v1", "plan_sha256": unit["scene_geometry"]["plan"]["sha256"],
@@ -660,6 +701,13 @@ def _compose_projection(args):
 
 def _review_projected(args):
     data, unit = _unit_args(args)
+    if whole_redraw_enabled(data):
+        from product_library import load_product_library, read_model_360
+
+        library = load_product_library(data["sku"], args.product_library, configuration=data["configuration"],
+                                       baseline_version=data["baseline_version"], pin=data.get("library"))
+        data["_catalog_model_360"] = read_model_360(library)
+        library.verify_lock(data)
     plan = validate_plan(data, args.unit, required=True)
     validate_image_route(plan, PROJECTED)
     args.out.mkdir(parents=True, exist_ok=False)
@@ -670,7 +718,11 @@ def _review_projected(args):
     review_record = {"schema": "uta-projected-image-review/v1", "plan_sha256": plan_sha,
                      "artifact": artifact, "reviewer": args.reviewer, "masks": masks}
     if plan.get("spatial"):
-        _require(args.observations and args.composite, "require final-image observations and product placement receipt")
+        _require(args.observations, "require observations measured on the final image")
+        if whole_redraw_enabled(data):
+            _require(not args.composite, "whole-scene redraw disallows a product placement receipt")
+        else:
+            _require(args.composite, "require product placement receipt")
         review_record["observations"] = _json(args.observations)
     review = _write_json(args.out / "image-review.json", review_record)
     preflight = _reference(args.preflight) if args.preflight else None
@@ -716,6 +768,7 @@ def main(argv=None):
             sub.add_argument("--layer", type=Path, required=True)
             sub.add_argument("--foreground", type=Path)
         else:
+            sub.add_argument("--product-library", type=Path)
             sub.add_argument("--observations", type=Path)
             sub.add_argument("--composite", type=Path)
             sub.add_argument("--image", type=Path, required=True)

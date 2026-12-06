@@ -7,8 +7,8 @@ import sys
 from pathlib import Path
 
 SCHEMA = "uta-product-lock/v1"
-RULES_VERSION = {"style": "3.71", "video": "1.25"}
-STYLE_SPATIAL_VERSIONS = (RULES_VERSION["style"], "3.70")
+RULES_VERSION = {"style": "3.73", "video": "1.25"}
+STYLE_SPATIAL_VERSIONS = (RULES_VERSION["style"], "3.71", "3.70")
 STYLE_PROJECTED_VERSIONS = (*STYLE_SPATIAL_VERSIONS, "3.69")
 STYLE_GEOMETRY_VERSIONS = (*STYLE_PROJECTED_VERSIONS, "3.68", "3.67")
 STYLE_RULE_VERSIONS = (*STYLE_GEOMETRY_VERSIONS, "3.66")
@@ -112,6 +112,26 @@ def _matched_asset(unit, asset):
     return unit["view"] == asset.get("view") and unit["camera"] == asset.get("camera") and state == asset.get("state")
 
 
+def whole_scene_reference(data, unit):
+    """Identify current scenes that obtain their structure from the shot's 360° model."""
+    if data["workflow"] != "style" or unit.get("route") != "reference" or unit.get("scene_context") != "scene":
+        return False
+    from scene_geometry import whole_redraw_enabled
+
+    return whole_redraw_enabled(data)
+
+
+def _scene_guide_id(data, unit, inventory, references):
+    reference = _dict(unit.get("scene_geometry"), "scene geometry").get("plan")
+    path = check_file(data, reference)
+    plan = _dict(json.loads(path.read_text(encoding="utf-8")), "scene plan")
+    guide = _dict(plan.get("guide"), "same-camera scene guide")
+    key = _text(guide.get("id"), "same-camera guide ID")
+    if key not in references or inventory[key]["role"] != "scene":
+        raise LockError("attach the exact same-camera model guide in the references")
+    return key
+
+
 def _validate_assets(data):
     for key, asset in data["assets"].items():
         asset = _dict(asset, f"asset {key}")
@@ -161,7 +181,9 @@ def _validate_unit(data, name, unit):
         _text(unit["structure_state"], f"{name}.structure_state")
     if not checks:
         raise LockError(f"{name}: no product checks")
-    if not any(a["role"] == "geometry" and _matched_asset(unit, a) for a in assets):
+    redraw = whole_scene_reference(data, unit)
+    guide_id = _scene_guide_id(data, unit, inventory, refs) if redraw else None
+    if not redraw and not any(a["role"] == "geometry" and _matched_asset(unit, a) for a in assets):
         raise LockError(f"{name}: no same-view, camera and state geometry attached")
     for asset in assets:
         if asset["role"] == "state" and asset["state"] != unit["state"]:
@@ -184,7 +206,7 @@ def _validate_unit(data, name, unit):
         planned = _dict(checks.get(key), f"{name}.{key} required by approved baseline")
         if policy["required_visible"] and planned.get("required_visible") is not True:
             raise LockError(f"{name}.{key}: approved baseline requires a visible check")
-        if not any(inventory.get(ref, {}).get("role") == policy["role"]
+        if not any(inventory[ref]["role"] == policy["role"] or (policy["role"] == "geometry" and ref == guide_id)
                    for ref in _keys(planned.get("assets"), f"{name}.{key}.assets", refs, True)):
             raise LockError(f"{name}.{key}: missing baseline evidence role {policy['role']}")
     for key, spec in checks.items():
@@ -193,7 +215,7 @@ def _validate_unit(data, name, unit):
             raise LockError(f"{name}.{key}: visibility must be explicit")
         evidence = _keys(spec.get("assets"), f"{name}.{key}.assets", refs, True)
         for ref in evidence:
-            if inventory[ref]["role"] not in PRODUCT_ROLES:
+            if inventory[ref]["role"] not in PRODUCT_ROLES and ref != guide_id:
                 raise LockError(f"{name}.{key}: style or scene cannot prove a product detail")
         if data["workflow"] == "video" and spec["required_visible"] and route == "reference":
             raise LockError(f"{name}.{key}: required details need real capture or a product composite")
@@ -249,6 +271,15 @@ def load_lock(path, *, workflow, rules_version=None, sku=None, product_key=None)
     data["_catalog_reference_hashes"] = library.reference_hashes if library is not None else set()
     if library is not None:
         data["_catalog_dimensions_mm"] = library.dimensions_mm
+    if any(whole_scene_reference(data, unit) for unit in units.values()):
+        from product_library import read_model_360
+
+        if library is None:
+            raise LockError(f"{data['sku']}: whole scene redraw requires its approved Product 360° model")
+        try:
+            data["_catalog_model_360"] = read_model_360(library)
+        except ValueError as exc:
+            raise LockError(str(exc)) from exc
     for name, unit in units.items():
         if unit["route"] in {"real_capture", "product_composite"}:
             check_commercial_output(data, data["assets"][unit["source"]], unit=name)
@@ -345,7 +376,16 @@ def _check_submission(data, unit, receipt, *, extra_inputs=(), allow_pending_pro
     check_inputs(data, unit, [check_file(data, item) for item in listed], extra_inputs=extra_inputs)
     output = check_commercial_output(data, receipt.get("output"), unit=unit)
     placed_review = None
-    if scene_plan is not None and not (allow_pending_projection_review and scene_plan["mode"] == "projected_codex"):
+    redraw = scene_plan is not None and scene_plan.get("finish") == "whole_scene_redraw"
+    if redraw:
+        identity = {"finish": "whole_scene_redraw", "plan_sha256": row["scene_geometry"]["plan"]["sha256"]}
+        if receipt.get("scene_geometry") != identity:
+            raise LockError(f"{unit}: generation receipt must bind this whole-scene redraw plan")
+        if receipt["output"]["sha256"] in {item["sha256"] for item in listed}:
+            raise LockError(f"{unit}: a redraw must be an original full scene, not one of its input images")
+        if not allow_pending_projection_review:
+            _check_scene_result(data, unit, output)
+    elif scene_plan is not None and not (allow_pending_projection_review and scene_plan["mode"] == "projected_codex"):
         if scene_plan["mode"] == "projected_codex" and scene_plan.get("spatial"):
             placed_review = _check_scene_result(data, unit, None, generated_background=output)
             output = check_commercial_output(data, _file_ref(placed_review["artifact"]), unit=unit)
@@ -460,6 +500,7 @@ def check_exports(data, mapping):
         if row["route"] != "derived":
             receipt = row.get("submission")
             candidate, scene_plan, placed_review = _check_submission(data, unit, receipt)
+            redraw = scene_plan is not None and scene_plan.get("finish") == "whole_scene_redraw"
             if receipt["backend"] == "image25":
                 log = check_file(data, row.get("submission_record"))
                 recorded = _dict(json.loads(log.read_text(encoding="utf-8")), "image25 run manifest")
@@ -469,11 +510,16 @@ def check_exports(data, mapping):
                 if (recorded.get("status") != expected_status or recorded.get("product_lock_unit") != unit
                         or recorded.get("product_lock_submission") != receipt):
                     raise LockError(f"{unit}: submission does not match its image25 run manifest")
+                if redraw and recorded.get("output_role") != "WHOLE_SCENE_REDRAW":
+                    raise LockError(f"{unit}: image25 manifest does not record a whole-scene redraw")
             for record in approvals:
                 if check_file(data, record.get("candidate")) != candidate:
                     raise LockError(f"{unit}: export is not linked to the recorded candidate")
                 if placed_review is not None:
                     _check_projected_export(data, unit, record, candidate, placed_review)
+                if redraw and (record["artifact"]["sha256"] != receipt["output"]["sha256"]
+                               or "export_transform" in record or "production" in record):
+                    raise LockError(f"{unit}: delivery must be the reviewed raw full-scene redraw")
         exported[unit] = actual
     for unit, row in data["units"].items():
         if row["route"] != "derived":

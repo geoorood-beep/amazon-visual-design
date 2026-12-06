@@ -16,6 +16,7 @@ Three kinds of card:
 """
 import argparse
 import csv
+from fractions import Fraction
 import re
 import shlex
 import sys
@@ -102,6 +103,7 @@ LOCK_PURPOSE = {
     "style": "match the photographic style, light and color only",
     "scene": "match the environment and staging only",
 }
+REDRAW_GUIDE_PURPOSE = "match this exact product's same-camera 360° model, framing, placement and all visible parts"
 IMAGE_KEYS = [
     "card_version", "product", "slot", "canvas", "selling_point", "evidence",
     "human_action", "pet", "pet_action", "camera", "scene", "light",
@@ -583,6 +585,13 @@ def validate(path, index, *, lock=None, parsed=None):
     elif not is_none(fields.get("edition")) or not is_none(fields.get("tone")):
         errors.append("'edition' and 'tone' are only for P1-P8 cards, not for panels, M1 or S cards")
     look = {"edition": edition, "tone": tone, "icons": {}}
+    if lock and fields.get("slot") in lock["units"]:
+        from product_lock import whole_scene_reference
+
+        unit = lock["units"][fields["slot"]]
+        if whole_scene_reference(lock, unit):
+            look["whole_scene_redraw"] = True
+            look["native_frame"] = unit["composition"]["frame"]
     source = (fields.get("product_source") or "generate").strip()
     if source not in ("render_ref", "generate"):
         errors.append("product_source must be render_ref or generate (UTA_STYLE.md 1.18)")
@@ -649,7 +658,16 @@ def validate_image(path, fields, refs, errors, warnings, kind, is_panel, look, i
 
     if fields["card_version"] != "1":
         errors.append("card_version must be 1")
-    if is_panel:
+    if look.get("whole_scene_redraw"):
+        ratio = re.fullmatch(r"(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)", fields["canvas"])
+        width, height = look["native_frame"]
+        if ratio is None:
+            errors.append(f"canvas for {slot} must give the locked native frame aspect ratio")
+        else:
+            horizontal, vertical = map(Fraction, ratio.groups())
+            if min(horizontal, vertical) <= 0 or abs(width * vertical - height * horizontal) > max(horizontal, vertical):
+                errors.append(f"canvas for {slot} must match the locked native frame {width}×{height}")
+    elif is_panel:
         if fields["canvas"] not in ("1:1", "3:2"):
             errors.append("canvas for a panel must be 1:1, or 3:2 for the lead panel of a premium module")
     else:
@@ -705,12 +723,14 @@ def validate_image(path, fields, refs, errors, warnings, kind, is_panel, look, i
             errors.append(f"{who}: text_area must be none")
     if kind != "M":
         required = ("evidence", "scene", "light")
-        if not is_panel:
+        no_overlay = (look.get("whole_scene_redraw") and
+                      all(is_none(fields[key]) for key in ("headline", "subtitle", "hero_number", "text_area")))
+        if not is_panel and not no_overlay:
             required += ("headline", "subtitle")
         for key in required:
             if is_none(fields[key]):
                 errors.append(f"'{key}' is required for {slot}")
-        if not is_panel:
+        if not is_panel and not no_overlay:
             areas = {"left", "right"} if kind == "P" else TEXT_AREAS
             if fields["text_area"] not in areas:
                 errors.append("text_area must be one of: " + ", ".join(sorted(areas)))
@@ -748,7 +768,7 @@ def validate_image(path, fields, refs, errors, warnings, kind, is_panel, look, i
     if kind == "P" and not is_panel:
         allowed_slots.add("layout")
     attach = check_refs(refs, allowed_slots, product, index, errors, library)
-    if refs.get("product") is None:
+    if refs.get("product") is None and not look.get("whole_scene_redraw"):
         errors.append("ref product is required")
     if refs.get("expression") is not None and is_none(fields["pet"]):
         errors.append("ref expression is set but the card has no pet")
@@ -926,7 +946,12 @@ def build_prompt(context, blocks):
         frame = "panel_wide" if fields["canvas"] == "3:2" else "panel"
     else:
         frame = kind
-    out = [f"FORMAT: {FORMAT_TEXT[frame]}."]
+    redraw = context.get("whole_scene_redraw")
+    if redraw:
+        width, height = context["native_frame"]
+        out = [f"FORMAT: native full frame {width}×{height} pixels."]
+    else:
+        out = [f"FORMAT: {FORMAT_TEXT[frame]}."]
     if context.get("render_ref"):
         out.append(
             "SHAPE: The first attached picture is a plain 3D render of this exact product from this angle. Use its "
@@ -953,13 +978,17 @@ def build_prompt(context, blocks):
         out.append(" ".join(action))
     if kind == "M":
         out.append("CAMERA: the same front view from slightly above as the product reference, whole product in frame.")
+    elif redraw:
+        out.append("CAMERA: match the approved design draft’s exact world camera and product orientation.")
     else:
         out.append("CAMERA: " + CAMERAS[fields["camera"]] + ".")
     if kind != "M":
         out.append("LIGHT: " + fields["light"].rstrip(".") + ". " + blocks["LIGHT"])
         if not is_none(fields["pet"]):
             out.append("PET: " + blocks["PET_RULES"])
-    if kind == "M" or is_panel:
+    if redraw and is_none(fields["text_area"]):
+        out.append("TEXT: keep the original factory markings on the product. The scene has no added text, overlays or captions.")
+    elif kind == "M" or is_panel:
         out.append("TEXT: " + blocks["TEXT_RULES"])
     elif kind == "P":
         out.append(
@@ -1288,7 +1317,7 @@ def get_product_lock(path, product):
 
 
 def apply_product_lock(context, lock):
-    from product_lock import LockError, check_file
+    from product_lock import LockError, _scene_guide_id, check_file
 
     fields = context["fields"]
     slot = fields["slot"]
@@ -1304,9 +1333,12 @@ def apply_product_lock(context, lock):
     if unit.get("source"):
         context["locked_source"] = str(check_file(lock, lock["assets"][unit["source"]]))
     if not module:
-        assets = [lock["assets"][ref] for ref in unit["references"]]
-        context["attach"] = [(asset["role"], str(check_file(lock, asset)), LOCK_PURPOSE[asset["role"]])
-                             for asset in assets]
+        guide = _scene_guide_id(lock, unit, lock["assets"], unit["references"]) if context.get("whole_scene_redraw") else None
+        context["attach"] = []
+        for key in unit["references"]:
+            asset = lock["assets"][key]
+            purpose = REDRAW_GUIDE_PURPOSE if key == guide else LOCK_PURPOSE[asset["role"]]
+            context["attach"].append((asset["role"], str(check_file(lock, asset)), purpose))
         context["product_source"] = "generate"
         context["render_ref"] = ""
         if unit["route"] == "reference" and unit.get("structure_state", unit["state"]) == "assembled":

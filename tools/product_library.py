@@ -310,6 +310,38 @@ def _release_asset(root, commit, directory, record, used_paths, *, image=False):
     return result
 
 
+def read_model_360(library):
+    """Read the approved SKU's separate model registration from its pinned catalog revision."""
+    if not isinstance(library, ProductLibrary):
+        raise LockError("Whole-scene redraw requires an approved product catalog and 360° model")
+    root = library._directory.parent
+    directory = library.sku
+    path, raw = _release_file(root, library.git_commit, f"{directory}/model-360.json")
+    try:
+        manifest = json.loads(raw)
+    except (ValueError, UnicodeError) as exc:
+        raise LockError(f"{library.sku}: invalid 360° model manifest") from exc
+    identity = {"schema": "uta-product-model/v1", "sku": library.sku,
+                "configuration": library.configuration, "baseline_version": library.version,
+                "asset_index_sha256": library.index_sha256,
+                "dimensions_mm": (library.dimensions_mm or {}).get("assembled")}
+    if (not isinstance(manifest, dict) or identity["dimensions_mm"] is None
+            or any(manifest.get(key) != value for key, value in identity.items())):
+        raise LockError(f"{path.name}: model identity differs from the approved SKU index")
+    details = manifest.get("required_details", [])
+    if (not isinstance(details, list)
+            or any(not isinstance(key, str) or not VISUAL_RELEASE_PATTERN.fullmatch(key) for key in details)
+            or len(set(details)) != len(details)):
+        raise LockError(f"{path.name}: invalid mandatory product-detail list")
+    used = set()
+    files = {name: _release_asset(root, library.git_commit, directory, manifest.get(name), used)
+             for name in ("viewer", "glb", "render_glb")}
+    for name, ext in (("viewer", ".html"), ("glb", ".glb"), ("render_glb", ".glb")):
+        if Path(files[name]["path"]).suffix.lower() != ext:
+            raise LockError(f"{path.name}: {name} must be a {ext} file")
+    return {**identity, **files, "required_details": details}
+
+
 def read_visual_release(library, release_id):
     """Resolve one approved pilot's scene references from the selected product commit."""
     if not isinstance(release_id, str) or not VISUAL_RELEASE_PATTERN.fullmatch(release_id):

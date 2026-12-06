@@ -331,12 +331,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--spec", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--model", type=Path)
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
-    if not bpy.data.filepath or not Path(bpy.data.filepath).is_file():
+    if args.model is None and (not bpy.data.filepath or not Path(bpy.data.filepath).is_file()):
         raise ValueError("load the saved same-SKU product .blend before designing the shot")
     spec = json.loads(args.spec.read_text(encoding="utf-8"))
     if not isinstance(spec, dict) or spec.get("schema") != SPEC_SCHEMA:
         raise ValueError(f"unsupported storyboard specification, expected {SPEC_SCHEMA}")
+    if args.model is not None:
+        source_inputs, _ = inputs_for_draft(spec)
+        if hashlib.sha256(args.model.read_bytes()).hexdigest() != source_inputs.get("model-360"):
+            raise ValueError("360° model differs from the approved shot source")
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        bpy.context.scene.unit_settings.system = "METRIC"
+        bpy.context.scene.unit_settings.scale_length = 1.0
+        bpy.ops.import_scene.gltf(filepath=str(args.model.resolve()))
     out = args.out.resolve()
     if out.exists():
         raise ValueError("choose a new storyboard output directory")
