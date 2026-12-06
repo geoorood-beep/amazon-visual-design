@@ -929,13 +929,13 @@ def build_prompt(context, blocks):
     out = [f"FORMAT: {FORMAT_TEXT[frame]}."]
     if context.get("render_ref"):
         out.append(
-            "SHAPE: The first attached picture is a plain 3D render of this exact product from this angle. Copy its "
-            "outline, proportions and the position and size of every part exactly. Take colours, materials and finish "
-            "from the product photo, not from the render; the render's grey ground is not part of the scene.")
+            "SHAPE: The first attached picture is a plain 3D render of this exact product from this angle. Use its "
+            "outline, proportions and component placement to redraw the product. Use the product photo for "
+            "colours, materials and finish. Render the ground and lighting for the new scene.")
     if kind == "M":
         out.append(
             "Studio product photograph on a pure white background (RGB 255,255,255). "
-            "Product only: no props, no pets, no people, no text. Soft studio light with "
+            "Product only: no props, no pets, no people, no added typography. Soft studio light with "
             "a clear highlight band on the brushed steel and a soft contact shadow."
         )
     else:
@@ -982,7 +982,13 @@ def build_prompt(context, blocks):
     out.append("AVOID: " + blocks["AVOID"])
     if not is_none(fields.get("fix")):
         out.append("FIX: " + fields["fix"].rstrip(".") + ".")
-    if context.get("locked_route") == "product_composite":
+    if context.get("locked_route") == "reference":
+        out.append("FULL-SCENE GENERATION: Redraw the entire image, including the product. Use the approved "
+                   "dimensions, camera views and component references to preserve the whole product scale, "
+                   "part proportions and installation positions. Use the reference images and geometry "
+                   "projections only as guides. Generate scene-specific lighting, reflections, contact shadows "
+                   "and occlusion with the product in place.")
+    elif context.get("locked_route") == "product_composite":
         out.append("OUTPUT FOR COMPOSITING: Generate the scene plate only. The references locate the "
                    "product for scale, lighting and staging. Leave its space clear, retaining the floor "
                    "and planned contact shadow for the approved product layer added after generation.")
@@ -1029,6 +1035,9 @@ def print_package(context, blocks):
             print(f"Use the separately approved commercial capture: {context['locked_source']}")
         elif context["locked_route"] == "product_composite":
             print(f"Use the approved commercial product layer in the final composite: {context['locked_source']}")
+        elif context["locked_route"] == "reference":
+            print("Generate the full scene with the product. Review the final image against the same "
+                  "approved dimensions, same-camera geometry and component references.")
     if context["type"] == "module":
         print_module(context)
         return
@@ -1042,7 +1051,7 @@ def print_package(context, blocks):
         if kind != "M" and not context["panel"]:
             print_copy(fields, context.get("icons"))
         return
-    if context.get("locked_route") in {"reference", "product_composite"}:
+    if context.get("locked_route") == "product_composite":
         print("Product reference files guide geometry, material, markings and function. Produce new commercial imagery.")
     print("== ATTACH THESE FILES TO THE IMAGE CALL, IN THIS ORDER ==")
     for i, (slot, ref_path, _purpose) in enumerate(context["attach"], start=1):
@@ -1071,7 +1080,7 @@ def print_package(context, blocks):
         print(f"do not typeset this panel; compose it with its module card {fields['slot'][:2]}")
     elif kind == "M":
         print("== AFTER GENERATION ==")
-        print(f"save as: {stem}_v01.png   (no text on M1)")
+        print(f"save as: {stem}_v01.png   (product markings only on M1)")
     elif kind == "P":
         print("== TYPESET AFTER GENERATION: two files from this one image (UTA_STYLE.md 1.9) ==")
         print(f"save the image without text as: {stem}_base_v01.png")
@@ -1300,6 +1309,18 @@ def apply_product_lock(context, lock):
                              for asset in assets]
         context["product_source"] = "generate"
         context["render_ref"] = ""
+        if unit["route"] == "reference" and unit.get("structure_state", unit["state"]) == "assembled":
+            library = lock.get("_style_library")
+            dimensions = getattr(library, "dimensions_mm", None)
+            if isinstance(dimensions, dict) and dimensions.get("order") == ["left_right", "front_back", "height"]:
+                size = dimensions.get("assembled")
+                if (isinstance(size, list) and len(size) == 3
+                        and all(type(value) in (int, float) and 0 < value < float("inf") for value in size)):
+                    size_text = " × ".join(map(str, size))
+                    context["geometry"] = [
+                        f"Approved assembled size {size_text} mm (left to right, front to back, height)",
+                        *context["geometry"],
+                    ]
 
 
 def validate_with_lock(target, index, product_lock=None, locks=None):

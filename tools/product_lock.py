@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 SCHEMA = "uta-product-lock/v1"
-RULES_VERSION = {"style": "3.64", "video": "1.25"}
+RULES_VERSION = {"style": "3.65", "video": "1.25"}
 PRODUCT_ROLES = {"geometry", "detail", "state", "product_layer", "capture"}
 ALL_ROLES = PRODUCT_ROLES | {"style", "scene"}
 REFERENCE_ROLES = {"geometry", "detail", "state", "capture"}
@@ -164,6 +164,9 @@ def _validate_unit(data, name, unit):
             raise LockError(f"{name}: state evidence for a different state attached")
     if unit.get("structure_state", unit["state"]) != unit["state"] and not any(a["role"] == "state" for a in assets):
         raise LockError(f"{name}: differing appearance needs evidence for the recorded product state")
+    if data["workflow"] == "style" and route == "reference" and (
+            "source" in unit or any(asset["role"] == "product_layer" for asset in assets)):
+        raise LockError(f"{name}: full-scene reference generation cannot carry a separate product layer or source")
     if route in {"product_composite", "real_capture"}:
         role = "product_layer" if route == "product_composite" else "capture"
         source = inventory.get(_text(unit.get("source"), f"{name}.source"), {})
@@ -188,7 +191,7 @@ def _validate_unit(data, name, unit):
         for ref in evidence:
             if inventory[ref]["role"] not in PRODUCT_ROLES:
                 raise LockError(f"{name}.{key}: style or scene cannot prove a product detail")
-        if spec["required_visible"] and route == "reference":
+        if data["workflow"] == "video" and spec["required_visible"] and route == "reference":
             raise LockError(f"{name}.{key}: required details need real capture or a product composite")
 
 
@@ -322,7 +325,10 @@ def check_approval(data, unit, record, expected_path=None):
             _text(check.get("reason"), f"{unit}.{key}.reason")
         elif result != "pass":
             raise LockError(f"{unit}.{key}: failed, unreadable or unverified")
-        check_file(data, check.get("evidence"))
+        if data["workflow"] == "style" and row["route"] == "reference" and spec["required_visible"]:
+            check_commercial_output(data, check.get("evidence"), unit=unit)
+        else:
+            check_file(data, check.get("evidence"))
     return artifact
 
 

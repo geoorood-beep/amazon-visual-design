@@ -10,8 +10,10 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 import check_card
+from product_lock import digest
 
 ROOT = Path(__file__).resolve().parent.parent
 GOOD = (ROOT / "cards" / "round10l" / "S5_clean.md").read_text(encoding="utf-8")
@@ -52,12 +54,31 @@ class CheckCardTest(unittest.TestCase):
         self.assertIn("Attached image 1 is the product reference", prompt)
         self.assertNotIn("Easy to Clean", prompt, "copy must not reach the image model")
 
+    def test_formal_reference_prompts_full_redraw_from_approved_dimensions(self):
+        card = ROOT / "cards" / "round10l" / "S5_clean.md"
+        errors, _warnings, context = check_card.validate(card, self.index)
+        self.assertEqual(errors, [])
+        reference = next(Path(path) for role, path, _ in context["attach"] if role == "product")
+        library = SimpleNamespace(dimensions_mm={
+            "order": ["left_right", "front_back", "height"], "assembled": [343, 278, 174],
+        })
+        lock = {"_directory": ROOT, "_style_library": library,
+                "assets": {"ref": {"role": "geometry", "path": str(reference), "sha256": digest(reference)}},
+                "units": {"S5": {"route": "reference", "state": "assembled", "references": ["ref"],
+                                 "camera": context["fields"]["camera"]}}}
+        check_card.apply_product_lock(context, lock)
+        prompt = check_card.build_prompt(context, check_card.load_prompt_blocks())
+        self.assertIn("Approved assembled size 343 × 278 × 174 mm", prompt)
+        self.assertIn("Redraw the entire image, including the product", prompt)
+        self.assertIn("projections only as guides", prompt)
+        self.assertNotIn("Generate the scene plate only", prompt)
+
     def test_geometry_reaches_the_prompt(self):
         card = ROOT / "cards" / "round10l" / "S5_clean.md"
         _errors, warnings, context = check_card.validate(card, self.index)
         prompt = check_card.build_prompt(context, check_card.load_prompt_blocks())
         self.assertIn("SIZE AND PARTS: exactly one fountain in frame", prompt)
-        self.assertIn("do not straighten, bend, stretch, thin", prompt)
+        self.assertIn("preserving its shape, part thickness and installation positions", prompt)
         self.assertFalse(any("Geometry (prompt)" in w for w in warnings), warnings)
 
     def test_missing_geometry_warns_and_prompt_skips_it(self):

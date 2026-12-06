@@ -1,6 +1,6 @@
 # 两套流程共用的产品保真规范
 
-UTA Style 3.64 和 UTA Video 共用产品基准。图片的画幅、光影、版式和尺寸照 UTA Style。视频的创意、分镜确认、运动、声音和跨镜审核照 UTA Video。正式成品经过各仓库对应的验收入口。
+UTA Style 3.65 和 UTA Video 共用产品基准。图片的画幅、光影、版式和尺寸照 UTA Style。视频的创意、分镜确认、运动、声音和跨镜审核照 UTA Video。正式成品经过各仓库对应的验收入口。
 
 ## 一款一份批准基准
 
@@ -26,8 +26,8 @@ V03/V04 的任务机位写 `slight_down`。V06 写 `front`、`top_down` 并按�
 
 ## 生成方式
 
-- `reference` 适合有产品的氛围画面，核对同机位外形及与人、宠物和场景的相对尺度。关键细节要求可见时选商用产品层，或按下方商用实拍条件执行。
-- `product_composite` 使用渲染或生成并经审核的同机位商用产品层。资产填 `commercial_origin`，其中 `method` 为 `render` 或 `generation`，`evidence` 引用独立的实际渲染或生成记录。复用已有商用产品层时沿用同版制作记录，并审核成品的光影和遮挡。图片可用下方合成流程。视频另逐段核对跟踪、反光和运行状态。
+- `reference` 是按产品比例出图的默认路线。用批准尺寸、需要的机位图和配件原件实际传给生图工具。已有批准的同机位模型投影时也作为参考。整张生成包含产品的新画面，按本镜头重绘光影、接触和遮挡。产品原件及参考投影只用于生成和审核。该图位的锁单只登记参考，合成专用的 `source` 和 `product_layer` 留给约定合成的图位。需看清的部件在最终图上按原像素举证，审核员对照同一基准核对整机与部件比例、安装位置、标识、功能和场景尺度。
+- `product_composite` 用于明确约定合成的图位。使用另行制作并审核的同机位商用产品层，资产填 `commercial_origin`。`method` 为 `render` 或 `generation`，`evidence` 引用独立的实际制作记录。复用已有商用产品层时沿用同版制作记录，并审核成品光影和遮挡。图片可用下方合成流程。视频另逐段核对跟踪、反光和运行状态。
 - `real_capture` 仅用于用户明确批准本次商用的独立实拍。该图位填 `commercial_capture_approval`，内含 `source_sha256`、`approved_by` 和引用实际授权的 `evidence`。触水、触发和状态切换难以自然呈现时，可先安排商用补拍再申请授权。
 - 视频 `no_product` 用于产品确实没有出镜的镜头。A+ `derived` 用于组合屏，以 `sources` 按顺序列出小格图位，并把最终摆版与各小格的批准文件一起签收。
 
@@ -43,16 +43,17 @@ V03/V04 的任务机位写 `slight_down`。V06 写 `front`、`top_down` 并按�
 
 ### UTA Style 正式入口
 
-任务头写 `product_lock: formal` 和 `rules_version: 3.64`。检查和验收都用同一份原始任务和清单。
+任务头写 `product_lock: formal` 和 `rules_version: 3.65`。检查和验收都用同一份原始任务和清单。
 
 ```bash
 python3 tools/check_set.py --task outputs/task.md --product-lock lock.json --emit outputs/task_v1.md
 python3 scripts/image25.py edit --product-lock lock.json --unit S1 --prompt-file prompt.txt --image references/front.png --output-dir outputs/attempt
-python3 tools/product_lock.py compose-still lock.json S1 --output outputs/master.png --evidence outputs/composite.json
 python3 tools/review_form.py --task outputs/task.md --product-lock lock.json --report outputs/report.md --delivery-dir outputs/delivery
 ```
 
-示例只有一个输入时按示例传图。实际按清单顺序逐个传入 `--image`。合成前将生成清单中的 `product_lock_submission` 写入对应图位的 `submission`，并在 `submission_record` 登记原始 `manifest.json` 的文件引用。产品层与背景同画布，产品层用有透明区的 RGBA PNG。狗嘴等遮挡可用同画布 `--foreground` 层，遮挡合理性由独立审核确认。工具复算合成并核母版像素。合成过的每个最终尺寸仍逐件签收。
+示例只有一个图片输入。实际按清单顺序逐个传入 `--image`。用生成清单中的 `product_lock_submission` 写对应图位的 `submission`，并在 `submission_record` 登记原始 `manifest.json` 的文件引用。正式签收前逐个核对待交付图。
+
+明确约定合成的图位在签收前运行 `python3 tools/product_lock.py compose-still lock.json S1 --output outputs/master.png --evidence outputs/composite.json`。产品层与背景同画布，产品层用有透明区的 RGBA PNG。狗嘴等遮挡可用同画布 `--foreground` 层，遮挡由独立审核确认。工具复算合成并核母版像素，各最终尺寸逐件签收。
 
 每个图位填 `exports` 数组，列出所有最终图的签收。普通图位的签收用 `candidate` 关联调用回执的输出。组合屏签收用 `parents` 关联已签收的小格。电脑端和手机端分别签收。1K 总览用于看风格和构图，产品小细节以原尺寸局部和实际成品为准。
 

@@ -70,8 +70,42 @@ class ProductLockTest(unittest.TestCase):
         unit.update(route="product_composite", source="layer")
         return unit, product
 
-    def test_required_detail_cannot_use_full_scene_generation(self):
-        with self.assertRaisesRegex(LockError, "real capture or a product composite"):
+    def test_required_detail_in_full_scene_needs_independent_generated_evidence(self):
+        unit = self.plan["units"]["S1"]
+        generated = self.make_file("scene.png", "regenerated full scene with visible window markings")
+        detail = self.make_file("visible.png", "crop of the regenerated window")
+        unit["submission"] = {"backend": "verified_ui", "id": "example", "verified_by": "reviewer",
+                              "evidence": self.make_file("upload.json", "test proof"),
+                              "inputs": [self.plan["assets"][key] for key in unit["references"]],
+                              "output": generated}
+        observation = {"result": "pass", "evidence": detail}
+        review = {"reviewer": "reviewer", "verdict": "pass", "artifact": generated, "candidate": generated,
+                  "checks": {"window_markings": observation}}
+        unit["exports"] = [review]
+        path = Path(generated["path"]).resolve()
+        deliveries = {"S1": [path]}
+        self.assertEqual(check_exports(self.load(), deliveries), {"S1": {path}})
+
+        observation["result"] = "not_visible"
+        with self.assertRaisesRegex(LockError, "failed, unreadable or unverified"):
+            check_exports(self.load(), deliveries)
+        observation["result"] = "pass"
+        observation["evidence"] = self.plan["assets"]["label"]
+        with self.assertRaisesRegex(LockError, "product reference cannot be a commercial output"):
+            check_exports(self.load(), deliveries)
+        observation["evidence"] = detail
+        review["reviewer"] = self.plan["producer"]
+        with self.assertRaisesRegex(LockError, "independent passing review required"):
+            check_exports(self.load(), deliveries)
+
+    def test_full_scene_route_rejects_separate_compositing_assets(self):
+        unit, _ = self.use_composite()
+        unit["route"] = "reference"
+        with self.assertRaisesRegex(LockError, "cannot carry a separate product layer or source"):
+            self.load()
+        del unit["source"]
+        unit["references"].append("layer")
+        with self.assertRaisesRegex(LockError, "cannot carry a separate product layer or source"):
             self.load()
 
     def test_missing_baseline_check_and_wrong_input_are_blocked(self):
