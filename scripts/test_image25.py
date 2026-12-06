@@ -78,7 +78,7 @@ class ClientTests(unittest.TestCase):
             product = {'sku': 'SAMPLE-01', 'configuration': 'retail', 'baseline_version': 'b1'}
             view = {'view': 'front', 'camera': 'eye_level', 'state': 'assembled'}
             lock = {
-                'schema': 'uta-product-lock/v1', 'workflow': 'style', 'rules_version': '3.63',
+                'schema': 'uta-product-lock/v1', 'workflow': 'style', 'rules_version': '3.64',
                 **product, 'product_key': 'sample', 'baseline_approved_by': 'approver', 'producer': 'maker',
                 'assets': {'geometry': {**product, **view, 'role': 'geometry', 'id': 'g', 'version': 'v1',
                                         'path': str(reference), 'sha256': m.digest(png)}},
@@ -87,7 +87,8 @@ class ClientTests(unittest.TestCase):
                                  'checks': {'shape': {'required_visible': False, 'assets': ['geometry']}}}},
             }
             lock_path.write_text(json.dumps(lock), encoding='utf-8')
-            response = {'data': [{'b64_json': base64.b64encode(png).decode()}]}
+            generated = png[:-4] + b'1111'
+            response = {'data': [{'b64_json': base64.b64encode(generated).decode()}]}
             args = ['image25', 'edit', '--product-lock', str(lock_path), '--unit', 'S1',
                     '--prompt-file', str(prompt), '--output-dir', str(root / 'out'), '--image']
             tools = str(Path(m.__file__).resolve().parents[1] / 'tools')
@@ -101,13 +102,22 @@ class ClientTests(unittest.TestCase):
                 with patch.object(sys, 'argv', args + [str(reference)]), patch.object(m, 'request', return_value=(response, 'req-lock')) as call:
                     m.main()
                     call.assert_called_once()
+                raw_response = {'data': [{'b64_json': base64.b64encode(png).decode()}]}
+                blocked_args = [str(root / 'blocked') if value == str(root / 'out') else value for value in args]
+                with patch.object(sys, 'argv', blocked_args + [str(reference)]), \
+                     patch.object(m, 'request', return_value=(raw_response, 'req-copy')):
+                    with self.assertRaisesRegex(ValueError, 'product reference cannot be a commercial output'):
+                        m.main()
             log = json.loads((root / 'out' / 'manifest.json').read_text(encoding='utf-8'))
             self.assertEqual(log['product_lock_unit'], 'S1')
             self.assertEqual(log['product_lock_submission'], {
                 'backend': 'image25', 'id': 'req-lock',
                 'inputs': [{'path': str(reference.resolve()), 'sha256': m.digest(png)}],
-                'output': {'path': str((root / 'out' / 'candidate.png').resolve()), 'sha256': m.digest(png)},
+                'output': {'path': str((root / 'out' / 'candidate.png').resolve()), 'sha256': m.digest(generated)},
             })
+            blocked = json.loads((root / 'blocked' / 'manifest.json').read_text(encoding='utf-8'))
+            self.assertEqual(blocked['status'], 'BLOCKED')
+            self.assertNotIn('product_lock_submission', blocked)
 
     def test_sizes(self):
         for size in ['2000x2000', '1600x2000', '1952x800', '1280x960']:

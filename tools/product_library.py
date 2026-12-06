@@ -138,6 +138,13 @@ class ProductLibrary:
     def pin(self):
         return {"git_commit": self.git_commit, "index_sha256": self.index_sha256}
 
+    @property
+    def reference_hashes(self):
+        return self._retired_hashes | {
+            sha256 for rows in (self.assets, self._excluded) for row in rows.values()
+            if isinstance(sha256 := row.get("sha256"), str)
+        }
+
     def resolve(self, asset_id):
         row = self.assets.get(asset_id)
         if row is None:

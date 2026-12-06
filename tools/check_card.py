@@ -1026,9 +1026,9 @@ def print_package(context, blocks):
     if context.get("locked_route"):
         print(f"== PRODUCT LOCK: {context['locked_route']} ==")
         if context["locked_route"] == "real_capture":
-            print(f"Use the registered real product capture: {context['locked_source']}")
+            print(f"Use the separately approved commercial capture: {context['locked_source']}")
         elif context["locked_route"] == "product_composite":
-            print(f"Use the registered product layer in the final composite: {context['locked_source']}")
+            print(f"Use the approved commercial product layer in the final composite: {context['locked_source']}")
     if context["type"] == "module":
         print_module(context)
         return
@@ -1036,12 +1036,14 @@ def print_package(context, blocks):
     stem = output_stem(context)
     if context.get("locked_route") == "real_capture":
         print("== DIRECT ASSET ==")
-        print("Use the registered capture as the source for the final picture. Record its direct_asset receipt.")
+        print("Use only the approved commercial capture for this deliverable. Record its direct_asset receipt.")
         print(f"Approved source: {context['locked_source']}")
         print(f"Output stem: {stem}")
         if kind != "M" and not context["panel"]:
             print_copy(fields, context.get("icons"))
         return
+    if context.get("locked_route") in {"reference", "product_composite"}:
+        print("Product reference files guide geometry, material, markings and function. Produce new commercial imagery.")
     print("== ATTACH THESE FILES TO THE IMAGE CALL, IN THIS ORDER ==")
     for i, (slot, ref_path, _purpose) in enumerate(context["attach"], start=1):
         print(f"{i}. {ref_path}   ({REF_LABEL[slot]})")

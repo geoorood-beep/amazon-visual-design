@@ -11,7 +11,7 @@ from unittest.mock import patch
 import check_card
 import check_set
 import style_product
-from product_lock import LockError, digest, load_lock
+from product_lock import LockError, check_commercial_output, digest, load_lock
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -183,12 +183,16 @@ class StyleProductTest(unittest.TestCase):
         view = {"view": "front", "camera": "eye_level", "state": "assembled"}
         layer_path = self.root / "layer.png"
         layer_path.write_bytes(b"test derivative")
+        receipt = self.root / "render.json"
+        receipt.write_text("test render record")
         plan = {"schema": "uta-product-lock/v1", "workflow": "style", "rules_version": check_set.PRODUCT_LOCK_VERSION,
                 **common, "product_key": "pw002_s", "producer": "tester", "baseline_approved_by": "reviewer",
                 "library": library.pin, "assets": {
                     "ref": {**index_asset, **common, "version": library.version},
                     "layer": {**view, **common, "id": "local-layer", "role": "product_layer", "version": "local",
-                              "path": str(layer_path), "sha256": digest(layer_path), "source_assets": ["V01"]},
+                              "path": str(layer_path), "sha256": digest(layer_path), "source_assets": ["V01"],
+                              "commercial_origin": {"method": "render", "evidence":
+                                                    {"path": str(receipt), "sha256": digest(receipt)}}},
                 }, "required_checks": {"structure": {"role": "geometry", "required_visible": True}},
                 "units": {"M1": {**view, "route": "product_composite", "references": ["ref"], "source": "layer",
                                  "checks": {"structure": {"required_visible": True, "assets": ["ref"]}}}}}
@@ -198,7 +202,13 @@ class StyleProductTest(unittest.TestCase):
             plan_path.write_text(json.dumps(plan))
             return load_lock(plan_path, workflow="style", product_key="pw002_s")
 
-        self.assertEqual(load()["library"], library.pin)
+        data = load()
+        self.assertEqual(data["library"], library.pin)
+        for key in ("V02", "retired", "old-window"):
+            row = self.assets[key]
+            with self.assertRaisesRegex(LockError, "product catalog reference cannot be a commercial output"):
+                check_commercial_output(data, {"path": str(self.sku / row["path"]), "sha256": row["sha256"]},
+                                        unit="M1")
         copied = self.root / "copy.png"
         copied.write_bytes(Path(index_asset["path"]).read_bytes())
         plan["assets"]["ref"]["path"] = str(copied)
