@@ -1,4 +1,5 @@
 """Exercise the shared PW002-S input through Style's normal entry points."""
+from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 import os
@@ -10,6 +11,7 @@ from unittest.mock import patch
 
 import check_card
 import check_set
+import product_library
 import style_product
 from product_lock import LockError, check_commercial_output, digest, load_lock
 
@@ -76,6 +78,69 @@ class StyleProductTest(unittest.TestCase):
         path = self.sku / f"{key}.png"
         path.write_bytes(f"test asset {key}".encode())
         return {"id": key, "role": role, "path": path.name, "sha256": digest(path), **fields}
+
+    def visual_release(self, baseline_version="generic-v1"):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("visual release fixture uses real PNGs")
+        sku = "FOUNTAIN-TEST"
+        index_path = self.repo / sku / "asset-index.json"
+        index = json.loads(index_path.read_text())
+        dimensions = [310, 250, 145]
+        index["dimensions_mm"] = {"assembled": dimensions}
+        index_path.write_text(json.dumps(index))
+        release_id = "sample-pilot"
+        release = self.repo / "visual-releases" / release_id
+        release.mkdir(parents=True)
+        review = release / "review.md"
+        review.write_text("Synthetic test approval for scene workflow reference.")
+        shots = []
+        for number, shot_id in enumerate(("low", "oblique", "overhead"), 1):
+            shot = {"id": shot_id}
+            for kind, channel in (("image", 35), ("projection", 70)):
+                path = release / f"{shot_id}-{kind}.png"
+                size = (25 + number, 20)
+                Image.new("RGB", size, (channel, 30, 10)).save(path)
+                shot[kind] = {"path": path.name, "sha256": digest(path), "size_px": list(size)}
+            shots.append(shot)
+        manifest = {"schema": "uta-visual-release/v1", "release_id": release_id, "status": "pilot_approved",
+                    "usage": "scene_workflow_reference", "review": {"path": review.name, "sha256": digest(review)},
+                    "products": {sku: {"configuration": "steel", "baseline_version": baseline_version,
+                                      "index_sha256": digest(index_path), "assembled_mm": dimensions, "shots": shots}}}
+        (release / "manifest.json").write_text(json.dumps(manifest))
+        self.git("add", ".")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "synthetic visual pilot")
+        commit = subprocess.check_output(["git", "-C", str(self.repo), "rev-parse", "HEAD"], text=True).strip()
+        return release, commit
+
+    def test_style_visual_release_matches_shared_lookup_and_blocks_changed_bytes(self):
+        release, commit = self.visual_release()
+        sample = ["--sku", "FOUNTAIN-TEST", "--configuration", "steel", "--baseline-version", "generic-v1"]
+        with patch("product_library._remote_main", return_value=commit):
+            style, direct = io.StringIO(), io.StringIO()
+            with redirect_stdout(style):
+                self.assertEqual(check_set.main(["visual-release", release.name, *sample]), 0)
+            with redirect_stdout(direct):
+                self.assertEqual(product_library.main(["--visual-release", release.name, *sample]), 0)
+            result = json.loads(style.getvalue())
+            self.assertEqual(result, json.loads(direct.getvalue()))
+            self.assertEqual(result["role"], "scene")
+            self.assertEqual(result["catalog_commit"], commit)
+            self.assertEqual([shot["id"] for shot in result["shots"]], ["low", "oblique", "overhead"])
+            self.assertEqual(Path(result["shots"][0]["image"]["path"]), (release / "low-image.png").resolve())
+            (release / "low-image.png").write_bytes(b"changed checkout")
+            error = io.StringIO()
+            with redirect_stderr(error):
+                self.assertEqual(check_set.main(["visual-release", release.name, *sample]), 1)
+            self.assertIn("differs from the committed bytes", error.getvalue())
+
+    def test_style_visual_release_blocks_a_committed_product_baseline_mismatch(self):
+        release, commit = self.visual_release(baseline_version="wrong-version")
+        error = io.StringIO()
+        with patch("product_library._remote_main", return_value=commit), redirect_stderr(error):
+            self.assertEqual(check_set.main(["visual-release", release.name, "--sku", "FOUNTAIN-TEST"]), 1)
+        self.assertIn("visual release differs from the approved product baseline", error.getvalue())
 
     def task(self, ref="product-library:PW002-S/V01", *, product="pw002_s", sku=None):
         sample = (ROOT / "tools" / "fixtures" / "round10l_v2_task.md").read_text()

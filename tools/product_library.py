@@ -2,8 +2,10 @@
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
+import struct
 import subprocess
 import sys
 from pathlib import Path, PurePosixPath
@@ -16,6 +18,9 @@ COMMIT_PATTERN = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 MAIN_REF = "refs/heads/main"
 FETCHED_MAIN_REF = "refs/remotes/origin/main"
 GITHUB_ORIGIN = re.compile(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/|git://github\.com/)geoorood-beep/product(?:\.git)?/?", re.IGNORECASE)
+VISUAL_RELEASE_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}")
+VISUAL_RELEASE_USAGE = "scene_workflow_reference"
+VISUAL_RELEASE_SHOTS = {"low", "oblique", "overhead"}
 
 
 def _git(root, *args, error="Product library requires a readable Git checkout of geoorood-beep/product"):
@@ -257,19 +262,138 @@ def load_product_library(sku, root=None, *, configuration=None, baseline_version
     return library
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+def _release_file(root, commit, relative):
+    path = root
+    for part in relative.split("/"):
+        path = path / part
+        if path.is_symlink():
+            raise LockError(f"{relative}: visual release files cannot use symlinks")
+    entry = _git(root, "ls-tree", "-z", commit, "--", f":(literal){relative}")
+    header, separator, name = entry.partition(b"\t")
+    if (not separator or name != os.fsencode(relative) + b"\0" or
+            header.split()[:2] not in ([b"100644", b"blob"], [b"100755", b"blob"])):
+        raise LockError(f"{relative}: visual release file is not a regular committed file")
+    original = _git(root, "show", f"{commit}:{relative}", error=f"{relative}: cannot read the committed release file")
+    if not original or not path.is_file() or path.read_bytes() != original:
+        raise LockError(f"{relative}: visual release file differs from the committed bytes")
+    return path, original
+
+
+def _release_asset(root, commit, directory, record, used_paths, *, image=False):
+    relative = record.get("path") if isinstance(record, dict) else None
+    if (not isinstance(relative, str) or not relative or "\\" in relative or
+            any(ord(char) < 32 for char in relative) or
+            any(part in {"", ".", ".."} for part in relative.split("/"))):
+        raise LockError("visual release asset path must stay inside the release directory")
+    if relative in used_paths:
+        raise LockError(f"{relative}: repeated visual release asset path")
+    used_paths.add(relative)
+    if record.get("role", VISUAL_RELEASE_USAGE) not in (VISUAL_RELEASE_USAGE, "scene"):
+        raise LockError(f"{relative}: unsupported visual release asset role")
+    digest = record.get("sha256")
+    if not isinstance(digest, str) or not SHA256.fullmatch(digest):
+        raise LockError(f"{relative}: visual release asset requires a SHA-256")
+    path, raw = _release_file(root, commit, f"{directory}/{relative}")
+    if hashlib.sha256(raw).hexdigest() != digest:
+        raise LockError(f"{relative}: visual release asset SHA-256 differs from the manifest")
+    result = {"path": str(path), "sha256": digest}
+    if image:
+        size = record.get("size_px")
+        if (not isinstance(size, list) or len(size) != 2 or
+                any(type(value) is not int or not 0 < value < 2**31 for value in size)):
+            raise LockError(f"{relative}: visual release PNG needs a native pixel size")
+        if (path.suffix.lower() != ".png" or len(raw) < 33 or
+                raw[:16] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" or
+                list(struct.unpack(">II", raw[16:24])) != size):
+            raise LockError(f"{relative}: visual release PNG dimensions differ from the manifest")
+        result["size_px"] = size
+    return result
+
+
+def read_visual_release(library, release_id):
+    """Resolve one approved pilot's scene references from the selected product commit."""
+    if not isinstance(release_id, str) or not VISUAL_RELEASE_PATTERN.fullmatch(release_id):
+        raise LockError("visual release requires a valid release ID")
+    if not isinstance(library, ProductLibrary):
+        raise LockError("visual release requires an approved SKU product library")
+    root = library._directory.parent
+    commit = library.git_commit
+    directory = f"visual-releases/{release_id}"
+    manifest_file, raw = _release_file(root, commit, f"{directory}/manifest.json")
+    try:
+        manifest = json.loads(raw)
+    except (UnicodeError, ValueError) as exc:
+        raise LockError(f"{release_id}: invalid visual release manifest") from exc
+    if (not isinstance(manifest, dict) or manifest.get("schema") != "uta-visual-release/v1" or
+            manifest.get("release_id") != release_id or manifest.get("status") != "pilot_approved" or
+            manifest.get("usage") != VISUAL_RELEASE_USAGE or
+            manifest.get("role", "scene") not in ("scene", VISUAL_RELEASE_USAGE)):
+        raise LockError(f"{release_id}: expected an approved visual pilot for scene workflow reference")
+    products = manifest.get("products")
+    product = products.get(library.sku) if isinstance(products, dict) else None
+    if not isinstance(product, dict):
+        raise LockError(f"{release_id}: no visual release entry for exact SKU {library.sku}")
+    if (product.get("configuration") != library.configuration or product.get("baseline_version") != library.version or
+            product.get("index_sha256") != library.index_sha256):
+        raise LockError(f"{library.sku}: visual release differs from the approved product baseline")
+    size = product.get("assembled_mm")
+    catalog_size = library.dimensions_mm.get("assembled") if isinstance(library.dimensions_mm, dict) else None
+    if (not isinstance(size, list) or len(size) != 3 or
+            any(type(value) not in (int, float) or not math.isfinite(value) or value <= 0 for value in size) or
+            size != catalog_size):
+        raise LockError(f"{library.sku}: visual release dimensions differ from the approved product baseline")
+    if product.get("role", VISUAL_RELEASE_USAGE) not in (VISUAL_RELEASE_USAGE, "scene"):
+        raise LockError(f"{library.sku}: unsupported visual release product role")
+    shots = product.get("shots")
+    if (not isinstance(shots, list) or len(shots) != len(VISUAL_RELEASE_SHOTS) or
+            any(not isinstance(shot, dict) or not isinstance(shot.get("id"), str) for shot in shots) or
+            {shot["id"] for shot in shots} != VISUAL_RELEASE_SHOTS):
+        raise LockError(f"{library.sku}: visual release needs low, oblique and overhead shots")
+    used_paths = {"manifest.json"}
+    review = _release_asset(root, commit, directory, manifest.get("review"), used_paths)
+    canonical_hashes = {row.get("sha256") for row in (*library.assets.values(), *library._excluded.values())}
+    canonical_hashes.update(library._retired_hashes)
+    output = []
+    for shot in shots:
+        if shot.get("role", VISUAL_RELEASE_USAGE) not in (VISUAL_RELEASE_USAGE, "scene"):
+            raise LockError(f"{library.sku}/{shot['id']}: unsupported visual release shot role")
+        row = {"id": shot["id"]}
+        for kind in ("image", "projection"):
+            asset = _release_asset(root, commit, directory, shot.get(kind), used_paths, image=True)
+            if asset["sha256"] in canonical_hashes:
+                raise LockError(f"{library.sku}/{shot['id']}: visual release cannot relabel a catalog asset")
+            row[kind] = asset
+        output.append(row)
+    return {"source": "github_product_visual_release", "release_id": release_id,
+            "status": "pilot_approved", "usage": VISUAL_RELEASE_USAGE, "role": "scene", "sku": library.sku,
+            "configuration": library.configuration, "baseline_version": library.version, "catalog_commit": commit,
+            "library": library.pin, "assembled_mm": size, "review": review, "shots": output,
+            "manifest": {"path": str(manifest_file), "sha256": hashlib.sha256(raw).hexdigest()}}
+
+
+def main(argv=None, *, release_only=False):
+    parser = argparse.ArgumentParser(prog="check_set.py visual-release" if release_only else None,
+                                     description=__doc__)
     parser.add_argument("--sku", required=True)
     parser.add_argument("--root", help=f"Product repository checkout, defaults to {LIBRARY_ENV} or ~/Documents/UTA-Product")
-    parser.add_argument("--lookup", action="store_true", help="Return the verified source decision")
     parser.add_argument("--configuration", help="Require this approved configuration")
     parser.add_argument("--baseline-version", help="Require this approved product package version")
-    parser.add_argument("--asset", action="append", help="Select an asset ID, repeat to select multiple")
+    if release_only:
+        parser.add_argument("visual_release", metavar="ID", help="Approved scene-workflow pilot ID")
+        parser.set_defaults(lookup=False, asset=None)
+    else:
+        parser.add_argument("--lookup", action="store_true", help="Return the verified source decision")
+        parser.add_argument("--asset", action="append", help="Select an asset ID, repeat to select multiple")
+        parser.add_argument("--visual-release", metavar="ID", help="Read an approved scene-workflow pilot for this SKU")
     args = parser.parse_args(argv)
+    if args.visual_release is not None and (args.lookup or args.asset):
+        parser.error("--visual-release cannot be combined with --lookup or --asset")
     try:
         library, commit = resolve_product_source(args.sku, args.root, configuration=args.configuration,
                                                  baseline_version=args.baseline_version)
-        if library is None:
+        if args.visual_release is not None:
+            output = read_visual_release(library, args.visual_release)
+        elif library is None:
             if not args.lookup:
                 raise LockError(f"{args.sku}: exact SKU directory absent from verified GitHub main; use design manuscript intake")
             output = {"source": "design_manuscript", "sku": args.sku, "catalog_commit": commit}

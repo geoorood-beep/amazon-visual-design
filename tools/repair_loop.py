@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 from composition_preflight import composition_fingerprint
-from product_lock import RULES_VERSION, check_file, digest
+from product_lock import RULES_VERSION, STYLE_SPATIAL_VERSIONS, check_file, digest
 from scene_geometry import PREFLIGHT_SCHEMA, PROJECTED
 
 REVIEW_ERRORS = (ValueError, OSError, KeyError, TypeError, AttributeError)
@@ -63,8 +63,10 @@ class FormalGate:
     def __init__(self, lock, task, product_library=None):
         self.raw = read_object(lock)
         self.workflow = self.raw.get("workflow")
-        if self.workflow not in {"video", "style"} or self.raw.get("rules_version") != RULES_VERSION[self.workflow]:
-            raise RepairError("repair requires a current formal UTA Video or UTA Style lock")
+        version = self.raw.get("rules_version")
+        supported = STYLE_SPATIAL_VERSIONS if self.workflow == "style" else (RULES_VERSION["video"],)
+        if self.workflow not in {"video", "style"} or version not in supported:
+            raise RepairError("repair requires a supported formal UTA Video or UTA Style lock")
         self.task = task
         self.library = product_library
         if self.workflow == "video":

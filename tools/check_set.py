@@ -29,6 +29,7 @@ import re
 import sys
 
 from product_lock import (LockError, RULES_VERSION, STYLE_GEOMETRY_VERSIONS, STYLE_RULE_VERSIONS,
+                          STYLE_SPATIAL_VERSIONS,
                           load_lock, style_scene_plan)
 from usage_model import load_usage, requirement
 import style_product
@@ -1926,7 +1927,7 @@ def formal_product_lock(version, header, cards, lock_path=None, *, execution_uni
             continue
         if unit["route"] in ("derived", "no_product"):
             raise TaskError("%s 的商品图位须声明实际产品来源" % card.slot)
-        if (rules_version == PRODUCT_LOCK_VERSION and card.slot in lock["_style_scene_units"]
+        if (rules_version in STYLE_SPATIAL_VERSIONS and card.slot in lock["_style_scene_units"]
                 and unit["route"] == "product_composite"):
             raise TaskError(f"{card.slot}: 有人物、宠物或高风险机位的图位须用逐镜投影合成或同机位实拍")
         fields = {"state": card_state(card)}
@@ -2195,6 +2196,10 @@ def run(task_path, emit=None, views_path=None, root=".", state=None, out=sys.std
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] == "visual-release":
+        from product_library import main as lookup
+
+        return lookup(argv[1:], release_only=True)
     if argv and argv[0] == "design":
         from scene_design import main as design
 

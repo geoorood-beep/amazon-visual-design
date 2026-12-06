@@ -7,8 +7,9 @@ import sys
 from pathlib import Path
 
 SCHEMA = "uta-product-lock/v1"
-RULES_VERSION = {"style": "3.70", "video": "1.25"}
-STYLE_PROJECTED_VERSIONS = (RULES_VERSION["style"], "3.69")
+RULES_VERSION = {"style": "3.71", "video": "1.25"}
+STYLE_SPATIAL_VERSIONS = (RULES_VERSION["style"], "3.70")
+STYLE_PROJECTED_VERSIONS = (*STYLE_SPATIAL_VERSIONS, "3.69")
 STYLE_GEOMETRY_VERSIONS = (*STYLE_PROJECTED_VERSIONS, "3.68", "3.67")
 STYLE_RULE_VERSIONS = (*STYLE_GEOMETRY_VERSIONS, "3.66")
 PRODUCT_ROLES = {"geometry", "detail", "state", "product_layer", "capture"}
@@ -279,7 +280,7 @@ def style_scene_plan(data, name):
         plan = validate_plan(data, name, required=required)
         if plan is not None:
             mode = "controlled_render"
-            if (data["rules_version"] == RULES_VERSION["style"] and required
+            if (data["rules_version"] in STYLE_SPATIAL_VERSIONS and required
                     or data["rules_version"] in STYLE_PROJECTED_VERSIONS and plan["mode"] == "projected_codex"):
                 mode = "projected_codex"
             validate_image_route(plan, mode)

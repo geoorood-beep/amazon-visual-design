@@ -1,6 +1,6 @@
 # 两套流程共用的产品保真规范
 
-UTA Style 3.70 和 UTA Video 共用产品基准。图片的画幅、光影、版式和尺寸照 UTA Style。视频的创意、分镜确认、运动、声音和跨镜审核照 UTA Video。正式成品经过各仓库对应的验收入口。
+UTA Style 3.71 和 UTA Video 1.35 共用产品基准。图片的画幅、光影、版式和尺寸照 UTA Style。视频的创意、分镜确认、运动、声音和跨镜审核照 UTA Video。正式成品经过各仓库对应的验收入口。
 
 ## 一款一份批准基准
 
@@ -23,6 +23,17 @@ UTA Style 3.70 和 UTA Video 共用产品基准。图片的画幅、光影、版
 Style 原始任务单用 v2。写准确 `sku:`，如已指定配置和批准版本可同时填 `configuration:` 和 `baseline_version:`。库内图位的 `refs.product` 写 `product-library:<SKU>/<资产 ID>`，例如 `product-library:PW002-S/V02`。编译与执行绑定清单指纹。正式 `lock.json` 使用查询输出的 `library`、`configuration`、`baseline_version`，登记实际原件的 ID、版本、路径和 SHA-256。新制作的商用产品层或单独批准的商用实拍沿用 `source_assets` 关联基准。
 
 V03/V04 的任务机位写 `slight_down`。V06 写 `front`、`top_down` 并按原件读面板朝向。V08 和 V09 的产品朝向写 `side_three_quarter`，V08 的机位写 `low_angle`。侧 45° 平视的 V07 已停用，须等到同机位确认原件才可调用。外形用 `assembled` 且图位展示了另一运行状态时，在图位填写 `structure_state: "assembled"` 并在有序参考中加入对应 `state` 的实拍依据。缺资料或状态证据时退回该图位。
+
+### 批准的试点参考
+
+需要参考已批准的场景流程时，显式选择私有产品库发布编号和准确 SKU。读取器从已核远端提交解析发布清单，并核对 SKU 配置、批准版本、索引指纹、批准尺寸、图片尺寸和文件指纹。
+
+```bash
+python3 tools/check_set.py visual-release "$RELEASE_ID" --sku "$SKU"
+python3 tools/product_library.py --visual-release "$RELEASE_ID" --sku "$SKU"
+```
+
+按镜头的 `image` 和 `projection` 使用同款商业场景参考与对应投影。引用时保留发布编号、目录提交、SKU、配置和文件指纹。试点文件仅用于场景参考。正式任务继续锁定产品原件，并校验本次构图、实际生成回执和独立成品审核。图片、投影、发布清单和审批记录随私有产品库保存。
 
 ## 逐图逐镜构图预检
 
@@ -66,7 +77,7 @@ V03/V04 的任务机位写 `slight_down`。V06 写 `front`、`top_down` 并按�
 
 ### UTA Style 正式入口
 
-任务头写 `product_lock: formal` 和 `rules_version: 3.70`。检查、生成和验收都用同一份原始任务和清单。已锁的 3.66 任务可继续按原版本完成。
+任务头写 `product_lock: formal` 和 `rules_version: 3.71`。检查、生成和验收都用同一份原始任务和清单。已锁任务可继续按其受支持版本完成。
 
 ```bash
 python3 tools/check_set.py --task outputs/task.md --product-lock lock.json --emit outputs/task_v1.md

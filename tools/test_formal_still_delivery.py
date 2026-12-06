@@ -155,9 +155,22 @@ class FormalStillDeliveryTest(unittest.TestCase):
 
         task = self.task_path.read_text(encoding="utf-8")
         task = task.replace("product_state: assembled", "product_state: assembled\npet: golden retriever")
-        self.task_path.write_text(task, encoding="utf-8")
-        with self.assertRaisesRegex(product_lock.LockError, "须用逐镜投影合成或同机位实拍"):
-            check_set.lock_for_execution(self.lock_path, self.task_path, "P1")
+        current = product_lock.RULES_VERSION["style"]
+        for rules_version in (current, "3.70"):
+            with self.subTest(rules_version=rules_version):
+                self.task_path.write_text(task.replace(f"rules_version: {current}", f"rules_version: {rules_version}"),
+                                          encoding="utf-8")
+                data["rules_version"] = rules_version
+                self.lock_path.write_text(json.dumps(data), encoding="utf-8")
+                with self.assertRaisesRegex(product_lock.LockError, "须用逐镜投影合成或同机位实拍"):
+                    check_set.lock_for_execution(self.lock_path, self.task_path, "P1")
+                data["units"]["P1"]["route"] = "reference"
+                data["units"]["P1"].pop("source")
+                self.lock_path.write_text(json.dumps(data), encoding="utf-8")
+                with patch("scene_geometry.validate_plan", return_value={"mode": "controlled_render"}):
+                    with self.assertRaisesRegex(product_lock.LockError, "verified controlled render"):
+                        check_set.lock_for_execution(self.lock_path, self.task_path, "P1")
+                data["units"]["P1"].update(route="product_composite", source="layer")
 
     def test_pinned_367_scene_still_requires_controlled_receipt_for_exact_candidate(self):
         self.write_lock(rules_version="3.67", composition=False)
