@@ -7,13 +7,21 @@ import sys
 from pathlib import Path
 
 SCHEMA = "uta-product-lock/v1"
-RULES_VERSION = {"style": "3.77", "video": "1.45"}
+# Only this repository's own workflow; UTA Video locks are checked in geoorood-beep/utavideo.
+RULES_VERSION = {"style": "3.78"}
 OWN_WORKFLOW = "style"
 OWNER_REPO = {"style": "geoorood-beep/amazon-visual-design", "video": "geoorood-beep/utavideo"}
-STYLE_SPATIAL_VERSIONS = (RULES_VERSION["style"], "3.76", "3.75", "3.74", "3.73", "3.72", "3.71", "3.70")
-STYLE_PROJECTED_VERSIONS = (*STYLE_SPATIAL_VERSIONS, "3.69")
-STYLE_GEOMETRY_VERSIONS = (*STYLE_PROJECTED_VERSIONS, "3.68", "3.67")
-STYLE_RULE_VERSIONS = (*STYLE_GEOMETRY_VERSIONS, "3.66")
+
+
+def _versions_since(first_minor):
+    """This workflow's rule versions, newest first, from the current one down to MAJOR.first_minor."""
+    major, minor = map(int, RULES_VERSION[OWN_WORKFLOW].split("."))
+    return tuple(f"{major}.{n}" for n in range(minor, first_minor - 1, -1))
+
+STYLE_SPATIAL_VERSIONS = _versions_since(70)
+STYLE_PROJECTED_VERSIONS = _versions_since(69)
+STYLE_GEOMETRY_VERSIONS = _versions_since(67)
+STYLE_RULE_VERSIONS = _versions_since(66)
 PRODUCT_ROLES = {"geometry", "detail", "state", "product_layer", "capture"}
 ALL_ROLES = PRODUCT_ROLES | {"style", "scene"}
 REFERENCE_ROLES = {"geometry", "detail", "state", "capture"}
@@ -227,20 +235,18 @@ def _validate_unit(data, name, unit):
         for ref in evidence:
             if inventory[ref]["role"] not in PRODUCT_ROLES and ref != guide_id:
                 raise LockError(f"{name}.{key}: style or scene cannot prove a product detail")
-        if data["workflow"] == "video" and spec["required_visible"] and route == "reference":
-            raise LockError(f"{name}.{key}: required details need real capture or a product composite")
 
 
 def load_lock(path, *, workflow, rules_version=None, sku=None, product_key=None):
     """Load the pinned plan and check its local baseline files."""
     path = Path(path).resolve()
     data = _dict(json.loads(path.read_text(encoding="utf-8")), "product lock")
-    if data.get("schema") != SCHEMA or workflow not in RULES_VERSION or data.get("workflow") != workflow:
+    if data.get("schema") != SCHEMA or workflow not in OWNER_REPO or data.get("workflow") != workflow:
         raise LockError("unsupported lock schema or workflow")
     if workflow != OWN_WORKFLOW:
         raise LockError(f"{workflow} product locks are checked with {OWNER_REPO[workflow]} "
                         "at the task's pinned commit")
-    versions = STYLE_RULE_VERSIONS if workflow == "style" else (RULES_VERSION[workflow],)
+    versions = STYLE_RULE_VERSIONS
     if rules_version is not None:
         versions = (rules_version,) if rules_version in versions else ()
     if data.get("rules_version") not in versions:

@@ -16,8 +16,8 @@ jobs:
       - run: pip install pytest numpy pillow openpyxl
       - run: python -m pytest -q tools scripts
 
-  shared:
-    # Needs a repository secret UTA_SYNC_TOKEN: a fine-grained token with read access to geoorood-beep/utavideo.
+  core:
+    # Needs the repository secret UTA_SYNC_TOKEN with read access to geoorood-beep/product.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -25,10 +25,11 @@ jobs:
           path: amazon-visual-design
       - uses: actions/checkout@v4
         with:
-          repository: geoorood-beep/utavideo
+          repository: geoorood-beep/product
           token: ${{ secrets.UTA_SYNC_TOKEN }}
-          path: utavideo
+          path: product
+          sparse-checkout: uta-core
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python amazon-visual-design/tools/check_shared.py --other utavideo
+      - run: python amazon-visual-design/tools/uta_core.py check --core product/uta-core

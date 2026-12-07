@@ -1,6 +1,6 @@
-# 正式商品图与分镜的逐镜出图流程
+# UTA Style 正式商品图的逐图出图流程
 
-适用于 UTA Style 3.72、UTA Video 1.36 的正式生成式商品场景。每张图保存同 SKU 的 360° 模型指纹、机位、构图底稿、可见遮罩、生成回执和成图复核。固定产品层和合成回执用于支持的旧任务。
+本页只管 UTA Style；视频分镜见 [UTA Video 逐镜出图流程](https://github.com/geoorood-beep/utavideo/blob/main/PROJECTED_CODEX.md)。适用于 UTA Style 3.72 起的正式生成式商品场景。每张图保存同 SKU 的 360° 模型指纹、机位、构图底稿、可见遮罩、生成回执和成图复核。固定产品层和合成回执用于支持的旧任务。
 
 ## 生成前
 

@@ -27,3 +27,5 @@
 本文件只是入口，规则以 `UTA_STYLE.md` 为准。
 
 每轮产品图审核随图附[产品画面对照审核报告](AUDIT_REPORT.md)。
+
+维护：发版时同步改 `UTA_STYLE.md`、`UTA_STYLE_START.md`、`README.md` 的版本和 `tools/product_lock.py` 的 `RULES_VERSION`，并在 `CHANGELOG.md` 顶部写条目。`tools/uta_core.py` 列出的共用文件先在 [UTA Core](https://github.com/geoorood-beep/product/blob/main/uta-core/README.md) 修改，再用 `python tools/uta_core.py sync --core <product 检出>/uta-core` 同步。

@@ -513,24 +513,24 @@ class AutoAdvanceTest(unittest.TestCase):
             self.assertNotIn("只问五类", text)
 
     def test_auto_advance_rules(self):
-        guide = self.read("UTA_STYLE.md")
-        skill = self.read("grok", "grok-UTAstyle-skill.md")
-        self.assertIn("**自动推进：不卡住。**", guide)
-        self.assertIn("## 自动推进", skill)
-        self.assertIn("**没回答的不能默认。**", guide)
-        self.assertIn("未明确选择的必填项不得默认推进", skill)
-        for text in (guide, skill):
+        from test_doc_structure import labels
+        guide = labels(self.read("UTA_STYLE.md"))
+        skill_text = self.read("grok", "grok-UTAstyle-skill.md")
+        for label in ("自动推进：不卡住", "没回答的不能默认", "拿不准就推定", "两次不成就跳过", "停之前自查一次"):
+            self.assertIn(label, guide)
+        self.assertIn("## 自动推进", skill_text)
+        self.assertIn("「自动推进：不卡住。」", skill_text)
+        for text in (self.read("UTA_STYLE.md"), skill_text):
             self.assertNotIn("没回答的按★", text)
-            for marker in ("两次不成就跳过", "推定"):
-                self.assertIn(marker, text)
 
     def test_baseline_is_stage_one(self):
-        guide = self.read("UTA_STYLE.md")
+        from test_doc_structure import labels
+        guide_text = self.read("UTA_STYLE.md")
+        guide = labels(guide_text)
         skill = self.read("grok", "grok-UTAstyle-skill.md")
-        self.assertIn("造型基准是整条流程的第一段", guide)
-        self.assertIn("**第一段结束才交任务单。**", guide)
-        self.assertIn("**视角定位。**", guide)
-        self.assertNotIn("用一张提问卡请用户确认草稿", guide)
+        self.assertIn("第一段结束才交任务单", guide)
+        self.assertIn("视角定位", guide)
+        self.assertNotIn("用一张提问卡请用户确认草稿", guide_text)
         self.assertIn("视角定位", skill)
         self.assertIn("视角定位", self.read("AGENTS.md"))
         self.assertNotIn("★ 对，按这份建卡并做造型基准", skill)

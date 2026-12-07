@@ -1,5 +1,13 @@
 # 版本记录
 
+## v3.78 — 2026-12-07
+
+- 共用文件改由 [UTA Core](https://github.com/geoorood-beep/product/blob/main/uta-core/README.md) 统一维护，本仓库保留同字节副本；`tools/uta_core.py` 负责同步和核对，CI 每次推送核对一次。原 `check_shared.py` 停用。
+- 本仓库只记录并校验 UTA Style 版本；支持的旧版本范围由当前版本自动推出，发版只改入口和 `RULES_VERSION`。
+- 删除只服务视频锁版、实际走不到的代码。`PRODUCT_LOCK.md`、`PROJECTED_CODEX.md` 改为「UTA Style」专用标题，视频部分改为链接。
+- Grok skill：「自动推进」改为引用 2.2；修正旧段名引用和三处把 ★ 当默认值的写法。
+- 新增文档结构测试：相对链接与锚点、短入口行号、Grok skill 引用的章节、★ 不作默认值。
+
 ## v3.77 — 2026-12-07
 
 - 测试按现行详则更新：2.2 段名「五类必问，另有逐图细选」、自动推进「没回答的不能默认」、造型基准为第一段；整图重绘交付测试固定在 3.72，并验证 3.73 起缺开工确认时拦截。

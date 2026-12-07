@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 from composition_preflight import composition_fingerprint
-from product_lock import OWN_WORKFLOW, OWNER_REPO, RULES_VERSION, STYLE_SPATIAL_VERSIONS, check_file, digest
+from product_lock import OWN_WORKFLOW, OWNER_REPO, STYLE_SPATIAL_VERSIONS, check_file, digest
 from scene_geometry import PREFLIGHT_SCHEMA, PROJECTED
 
 REVIEW_ERRORS = (ValueError, OSError, KeyError, TypeError, AttributeError)
@@ -66,31 +66,15 @@ class FormalGate:
         version = self.raw.get("rules_version")
         if self.workflow in OWNER_REPO and self.workflow != OWN_WORKFLOW:
             raise RepairError(f"repair {self.workflow} locks with {OWNER_REPO[self.workflow]} at the task's pinned commit")
-        supported = STYLE_SPATIAL_VERSIONS if self.workflow == "style" else (RULES_VERSION["video"],)
-        if self.workflow not in {"video", "style"} or version not in supported:
-            raise RepairError("repair requires a supported formal UTA Video or UTA Style lock")
+        if self.workflow != OWN_WORKFLOW or version not in STYLE_SPATIAL_VERSIONS:
+            raise RepairError("repair requires a supported formal UTA Style lock")
         self.task = task
         self.library = product_library
-        if self.workflow == "video":
-            import gate_video
+        import check_set
 
-            self.api = gate_video
-            self.doc = read_object(task)
-            self.require(self.api.continuity(self.doc, "board"))
-            self.api.load_formal_lock(self.doc, lock, product_library)
-            if set(self.units) != {shot["id"] for shot in self.doc["shots"]}:
-                raise RepairError("product lock units must match all storyboard shots")
-            detail = self.doc["detail_lock"]
-            if (detail.get("schema") != 1 or not self.api.valid_text(detail.get("board_version"))
-                    or not isinstance(detail.get("components"), dict)
-                    or set(detail.get("shots", {})) != set(self.units)):
-                raise RepairError("record the storyboard version and each shot's component plan before repair")
-        else:
-            import check_set
-
-            self.api = check_set
-            self.cards = self.api.parse_task(self.api.read_text(task))
-            self.api.formal_product_lock(*self.cards, lock, execution_unit="")
+        self.api = check_set
+        self.cards = self.api.parse_task(self.api.read_text(task))
+        self.api.formal_product_lock(*self.cards, lock, execution_unit="")
 
     @property
     def units(self):
@@ -107,16 +91,8 @@ class FormalGate:
         return self.api.formal_product_lock(*self.cards, lock, execution_unit=unit)
 
     def prepare(self, lock, unit, folder):
-        if self.workflow == "video":
-            data = self.api.load_formal_lock(self.doc, lock, self.library)
-            plan = self.api.validate_plan(data, unit)
-            detail = self.doc["detail_lock"]
-            components = detail["shots"][unit].get("components")
-            if not isinstance(components, dict) or set(components) != set(detail["components"]):
-                raise RepairError(f"{unit}: classify all component visibility and states before repair")
-        else:
-            data = self.style_lock(lock, unit)
-            plan = data["_style_scene_plans"].get(unit)
+        data = self.style_lock(lock, unit)
+        plan = data["_style_scene_plans"].get(unit)
         if plan is None or plan.get("mode") != PROJECTED:
             raise RepairError(f"{unit}: automated repair requires the approved projected still route")
         inputs = [check_file(data, data["assets"][key]) for key in data["units"][unit]["references"]]
@@ -127,19 +103,15 @@ class FormalGate:
         }
         if plan.get("finish") == "whole_scene_redraw":
             payload["finish"] = plan["finish"]
-        if self.workflow == "video":
-            receipt = self.api.check_static_pre(self.doc, lock, unit, PROJECTED, inputs,
-                                                product_library=self.library)
-        else:
-            receipt = {
-                "schema": PREFLIGHT_SCHEMA, "workflow": self.workflow, "unit": unit,
-                "sku": plan["sku"], "configuration": plan["configuration"],
-                "baseline_version": plan["baseline_version"], "mode": PROJECTED,
-                "plan_sha256": payload["plan"]["sha256"], "inputs": payload["inputs"],
-            }
-            fingerprint = composition_fingerprint(data, unit)
-            if fingerprint is not None:
-                receipt["composition_sha256"] = fingerprint
+        receipt = {
+            "schema": PREFLIGHT_SCHEMA, "workflow": self.workflow, "unit": unit,
+            "sku": plan["sku"], "configuration": plan["configuration"],
+            "baseline_version": plan["baseline_version"], "mode": PROJECTED,
+            "plan_sha256": payload["plan"]["sha256"], "inputs": payload["inputs"],
+        }
+        fingerprint = composition_fingerprint(data, unit)
+        if fingerprint is not None:
+            receipt["composition_sha256"] = fingerprint
         preflight = folder / "preflight.json"
         write_json(preflight, receipt)
         payload["preflight"] = {"path": str(preflight), "sha256": digest(preflight)}
@@ -165,22 +137,12 @@ class FormalGate:
         check_exports({**data, "units": selected}, mapping)
 
     def validate_slot(self, lock, doc, unit):
-        if self.workflow == "video":
-            self.require(self.api.continuity(doc, "board", shot_id=unit))
-            self.require(self.api.validate_details(doc, "board", formal=True, shot_id=unit))
-            self.api.check_formal_video(doc, lock, "board", product_library=self.library, shot_id=unit)
-        else:
-            data = self.style_lock(lock, unit)
-            self.split_style_exports(data, {unit: data["units"][unit]})
+        data = self.style_lock(lock, unit)
+        self.split_style_exports(data, {unit: data["units"][unit]})
 
     def validate_series(self, lock, doc):
-        if self.workflow == "video":
-            self.require(self.api.continuity(doc, "board"))
-            self.require(self.api.validate_details(doc, "board", formal=True))
-            self.api.check_formal_video(doc, lock, "board", product_library=self.library)
-        else:
-            data = self.style_lock(lock)
-            self.split_style_exports(data, data["units"])
+        data = self.style_lock(lock)
+        self.split_style_exports(data, data["units"])
 
     def apply(self, raw, doc, unit, response, folder, preflight):
         submission = response["submission"]
@@ -192,26 +154,14 @@ class FormalGate:
         row = raw["units"][unit]
         row["submission"] = submission
         row["scene_geometry"]["result"] = response["geometry_result"]
-        if self.workflow == "video":
-            board = response["board"]
-            row["board"] = board
-            detail = doc["detail_lock"]
-            detail["board_approved"] = False
-            review = detail["shots"][unit]
-            review.update(board_sha256=board["artifact"]["sha256"],
-                          reviewer=board["reviewer"], verdict=board["verdict"])
-            for name, component in review["components"].items():
-                if component["visibility"] == "readable":
-                    component["static_evidence"] = board["checks"][name]["evidence"]["path"]
+        for record in response["exports"]:
+            reviewed_file(record["artifact"], folder)
+        row["exports"] = response["exports"]
+        if submission["backend"] == "image25":
+            reviewed_file(response["submission_record"], folder)
+            row["submission_record"] = response["submission_record"]
         else:
-            for record in response["exports"]:
-                reviewed_file(record["artifact"], folder)
-            row["exports"] = response["exports"]
-            if submission["backend"] == "image25":
-                reviewed_file(response["submission_record"], folder)
-                row["submission_record"] = response["submission_record"]
-            else:
-                row.pop("submission_record", None)
+            row.pop("submission_record", None)
 
 
 def invoke(adapter, folder, payload):

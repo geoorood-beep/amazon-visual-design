@@ -1,6 +1,6 @@
-# 两套流程共用的产品保真规范
+# UTA Style 产品保真与交付
 
-UTA Style 3.72 和 UTA Video 1.36 共用产品基准。图片的画幅、光影、版式和尺寸照 UTA Style。视频的创意、分镜确认、运动、声音和跨镜审核照 UTA Video。正式成品经过各仓库对应的验收入口。
+本页只管 UTA Style 的商品图。UTA Video 的对应规则见 [UTA Video 产品保真与交付](https://github.com/geoorood-beep/utavideo/blob/main/PRODUCT_LOCK.md)；两套流程共用 [product 素材库](https://github.com/geoorood-beep/product/blob/main/README.md) 的批准基准，共用工具的正本在 [UTA Core](https://github.com/geoorood-beep/product/blob/main/uta-core/README.md)。UTA Style 和 UTA Video 共用产品基准。图片的画幅、光影、版式和尺寸照 UTA Style。视频的创意、分镜确认、运动、声音和跨镜审核照 UTA Video。正式成品经过各仓库对应的验收入口。
 
 ## 一款一份批准基准
 
@@ -93,14 +93,7 @@ python3 tools/review_form.py --task outputs/task.md --product-lock lock.json --r
 
 ### UTA Video 正式入口
 
-沿用图片分镜整组确认、样片和正式 4K 的现有顺序。把相关项目文件及同一批准基准留在本地可读的位置。
-
-```bash
-python3 tools/gate_video.py pre manifest.json --product-lock lock.json
-python3 tools/gate_video.py post manifest.json --product-lock lock.json --deliver released.mp4
-```
-
-每镜的锁单提供 `submission` 和 `board` 签收。原视频清单的 `detail_lock` 写同一配置和基准版本。分镜签收填写同一审核员及 `board_sha256`。成片回执填 `video_submission`。生成视频的回执输入序列末尾必须是批准的分镜原图。使用单独授权的商用实拍时，核对实拍文件与批准分镜，回执记录实际素材。每镜填 `clip` 签收与 `trim` 的毫秒区间（`start_ms`、`end_ms`）。原清单的 `clip_version` 和 `cut_version` 使用受审剪段和交付正片的 SHA-256。每个可见受检部件按已批准状态写实见结果。动态取样附实际画面的文件引用和实际时码，并复核剪辑切口。最终 `cut` 记录正片文件引用、独立审核员、结论、证据和按序排列的 `units`，每项含 `id`、`clip_sha256` 及两个区间时间。获准的字节才复制到交付路径。
+视频的产品锁版只由 UTA Video 仓库按任务锁定提交校验，入口见 [UTA Video 产品保真与交付](https://github.com/geoorood-beep/utavideo/blob/main/PRODUCT_LOCK.md#uta-video-正式入口)。本仓库工具遇到视频锁版会直接提示改用 utavideo。
 
 本地入口的范围以实际调用记录为准。经营中心的自动回写、各网页的强制接入和真实商品的端到端验收单独确认。
 
