@@ -28,6 +28,7 @@ import io
 import json
 import os
 import re
+from workflow_gate import strict_version
 import shutil
 import subprocess
 import sys
@@ -359,6 +360,15 @@ def package_delivery(delivery_dir, lock, cards, chosen):
                 approval = by_path.get(path)
                 if approval is None or sha != approval["artifact"]["sha256"]:
                     raise check_set.TaskError("%s 的正式成图在验收后已改变" % path.name)
+                if strict_version("style", lock.get("rules_version")):
+                    from workflow_gate import GateError, review_image
+                    try:
+                        reviewer = review_image(path, sha, lock["producer"], approval.get("actual_review"),
+                                                lambda ref: check_file(lock, ref))
+                        if reviewer != approval.get("reviewer"):
+                            raise GateError("actual-image reviewer differs from export sign-off")
+                    except GateError as exc:
+                        raise check_set.TaskError(f"{card.slot}/{label}: {exc}") from exc
                 target = staged / (f"{card.slot}-redraw.png" if redraw else path.name)
                 with target.open("xb") as fh:
                     fh.write(raw)

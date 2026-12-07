@@ -18,6 +18,7 @@ import argparse
 import csv
 from fractions import Fraction
 import re
+from workflow_gate import strict_version
 import shlex
 import sys
 from pathlib import Path
@@ -1260,7 +1261,7 @@ def parse_task(text):
     lines = [line.rstrip() for line in text.splitlines()]
     lines = [line for line in lines if not line.strip().startswith("```")]
     # A short instruction line such as "按 UTA style 执行下面这份任务单。" may come first.
-    start = next((i for i, line in enumerate(lines) if line.strip() == TASK_HEADER), None)
+    start = next((i for i, line in enumerate(lines) if line.strip() in (TASK_HEADER, "UTA-TASK v2")), None)
     if start is None:
         return None, [], [f"no '{TASK_HEADER}' line found"]
     lines = lines[start:]
@@ -1374,6 +1375,18 @@ def validate_with_lock(target, index, product_lock=None, locks=None):
     errors, warnings, context = validate(target, index, lock=lock, parsed=parsed)
     if context and not errors and lock:
         try:
+            if strict_version("style", lock.get("rules_version")):
+                from check_set import parse_task as parse_formal_task, formal_product_lock
+                from product_lock import check_file
+                task = read(check_file(lock, lock.get("workflow_task")))
+                try:
+                    formal_product_lock(*parse_formal_task(task), product_lock, execution_unit=fields.get("slot"))
+                except TaskError as exc:
+                    raise ValueError(str(exc)) from exc
+                _, original, task_errors = parse_task(task)
+                candidate = read(target).replace("\\r\\n", "\\n")
+                if task_errors or not any((ROOT / rel).resolve() == Path(target).resolve() and body == candidate for rel, body in original):
+                    raise ValueError("card bytes must match the approved formal task; use --task")
             apply_product_lock(context, lock)
             context["product_lock_path"] = Path(product_lock).resolve()
         except (OSError, ValueError) as exc:
@@ -1395,6 +1408,12 @@ def run_task(task_file, index, product_lock=None):
     if product_lock and not errors:
         try:
             lock = get_product_lock(product_lock, product)
+            if strict_version("style", lock.get("rules_version")):
+                from check_set import TaskError, parse_task as parse_formal_task, formal_product_lock
+                try:
+                    lock = formal_product_lock(*parse_formal_task(task), product_lock)
+                except TaskError as exc:
+                    raise ValueError(str(exc)) from exc
         except (OSError, ValueError) as exc:
             errors.append(str(exc))
     slots = set()
@@ -1419,6 +1438,8 @@ def run_task(task_file, index, product_lock=None):
                     errors.append(f"{rel}: card SKU differs from the task SKU '{sku}'")
             updated_cards.append((rel, body))
         cards = updated_cards
+        if lock and strict_version("style", lock.get("rules_version")) and any(not dict(line.split(":", 1) for line in body.splitlines() if ":" in line and not line.startswith(" ")).get("sku", "").strip() for _, body in cards):
+            errors.append("3.73 formal cards must include their exact SKU")
         if lock and slots != lock["units"].keys():
             errors.append("formal cards must cover exactly the declared product lock units")
     if errors:

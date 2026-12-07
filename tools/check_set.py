@@ -26,6 +26,7 @@ import json
 import math
 import os
 import re
+from workflow_gate import strict_version
 import sys
 
 from product_lock import (LockError, RULES_VERSION, STYLE_GEOMETRY_VERSIONS, STYLE_RULE_VERSIONS,
@@ -324,7 +325,7 @@ def parse_task(text):
             if not sep:
                 raise TaskError("头部第 %d 行看不懂：%s" % (i + 1, line))
             key = key.strip()
-            if key in header and key in {"product", "sku", "configuration", "baseline_version"}:
+            if key in header and key in {"product", "sku", "configuration", "baseline_version", "rules_version", "product_lock"}:
                 raise TaskError(f"头部重复填写 {key}")
             header[key] = val.strip()
         i += 1
@@ -1898,6 +1899,8 @@ def card_needs_scene_geometry(card):
 def formal_product_lock(version, header, cards, lock_path=None, *, execution_unit=None):
     """Tie a formal product lock to the SKU, complete card set, and original camera fields."""
     mode = header.get("product_lock", "preview")
+    if strict_version("style", header.get("rules_version")) and mode != "formal":
+        raise TaskError("UTA Style 3.73 requires product_lock: formal")
     if mode not in ("preview", "formal"):
         raise TaskError("product_lock 只能写 preview 或 formal")
     if not lock_path:
@@ -1917,6 +1920,15 @@ def formal_product_lock(version, header, cards, lock_path=None, *, execution_uni
                          product_key=header["product"], sku=header.get("sku"))
     except (LockError, OSError, json.JSONDecodeError) as exc:
         raise TaskError(str(exc)) from exc
+    if strict_version("style", rules_version):
+        from workflow_gate import GateError, check_intake, style_subject
+        try:
+            intake = lock.get("workflow_intake")
+            check_intake(intake, "style", style_subject(header, cards))
+            if intake["choices"]["style"] != header.get("style"):
+                raise GateError("task style differs from the user's chosen style")
+        except (GateError, TypeError, ValueError) as exc:
+            raise TaskError(f"workflow intake blocked: {exc}") from exc
     units = lock["units"]
     expected = {card.slot for card in cards}
     missing = expected - units.keys()
@@ -2197,7 +2209,14 @@ def run(task_path, emit=None, views_path=None, root=".", state=None, out=sys.std
         return 1
     if emit:
         pools["formal_lock"] = bool(lock)
-        emit_task(emit, product, ok_cards, pools, formal_version=lock["rules_version"] if lock else None)
+        if lock and strict_version("style", lock["rules_version"]):
+            folder = os.path.dirname(emit)
+            if folder:
+                os.makedirs(folder, exist_ok=True)
+            with open(emit, "w", encoding="utf-8") as fh:
+                fh.write(task_text_from(text))
+        else:
+            emit_task(emit, product, ok_cards, pools, formal_version=lock["rules_version"] if lock else None)
         import shlex
         lock_arg = " --product-lock " + shlex.quote(str(product_lock)) if lock else ""
         p("EMIT %s（%d 张卡，已换成 card_version 1）  下一步：python tools/check_card.py --task %s%s"
