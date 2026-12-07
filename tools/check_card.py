@@ -1439,7 +1439,7 @@ def run_task(task_file, index, product_lock=None):
             updated_cards.append((rel, body))
         cards = updated_cards
         if lock and strict_version("style", lock.get("rules_version")) and any(not dict(line.split(":", 1) for line in body.splitlines() if ":" in line and not line.startswith(" ")).get("sku", "").strip() for _, body in cards):
-            errors.append("3.73 formal cards must include their exact SKU")
+            errors.append("3.74 formal cards must include their exact SKU")
         if lock and slots != lock["units"].keys():
             errors.append("formal cards must cover exactly the declared product lock units")
     if errors:
