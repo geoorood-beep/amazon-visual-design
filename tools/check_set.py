@@ -1900,7 +1900,7 @@ def formal_product_lock(version, header, cards, lock_path=None, *, execution_uni
     """Tie a formal product lock to the SKU, complete card set, and original camera fields."""
     mode = header.get("product_lock", "preview")
     if strict_version("style", header.get("rules_version")) and mode != "formal":
-        raise TaskError("UTA Style 3.74 requires product_lock: formal")
+        raise TaskError("UTA Style 3.75 requires product_lock: formal")
     if mode not in ("preview", "formal"):
         raise TaskError("product_lock 只能写 preview 或 formal")
     if not lock_path:

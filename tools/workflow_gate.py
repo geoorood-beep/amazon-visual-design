@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 from datetime import datetime
+from html.parser import HTMLParser
 from pathlib import Path
 
 class GateError(ValueError):
@@ -116,6 +117,44 @@ def review_record(review, sha, producer, checks, evidence_file):
                 and text(row.get("observation")), f"{key}: missing or unverified observation")
         image_size(evidence_file(row.get("evidence")))
     return reviewer
+
+class ReviewedArtifacts(HTMLParser):
+    """Collect the reviewed artifact hashes declared in an HTML report."""
+
+    def __init__(self):
+        super().__init__()
+        self.hashes = set()
+        self.image_count = 0
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        if tag == "meta" and attributes.get("name") == "uta-reviewed-sha256":
+            self.hashes.add(attributes.get("content"))
+        if tag == "img" and (attributes.get("src") or "").startswith("data:image/"):
+            self.image_count += 1
+
+
+def requires_comparison_report(workflow, version):
+    match = re.fullmatch(r"(\d+)\.(\d+)", str(version))
+    threshold = {"style": (3, 75), "video": (1, 43)}[workflow]
+    return bool(match and tuple(map(int, match.groups())) >= threshold)
+
+
+def comparison_report(review, artifact_sha, evidence_file):
+    ref = review.get("comparison_report") if isinstance(review, dict) else None
+    require(isinstance(ref, dict), "missing side-by-side comparison report")
+    report = Path(evidence_file(ref))
+    require(report.suffix.lower() in {".html", ".htm"}, "comparison report must be HTML")
+    parser = ReviewedArtifacts()
+    try:
+        parser.feed(report.read_text(encoding="utf-8"))
+        parser.close()
+    except (OSError, UnicodeError) as exc:
+        raise GateError("comparison report could not be read") from exc
+    require(artifact_sha in parser.hashes, "comparison report does not bind the reviewed artifact")
+    require(parser.image_count >= 2, "comparison report must embed both reference and actual images")
+    return report, ref["sha256"]
+
 
 def review_image(path, sha, producer, review, evidence_file):
     image_size(path)

@@ -347,6 +347,7 @@ def package_delivery(delivery_dir, lock, cards, chosen):
         staged = Path(work) / "delivery"
         staged.mkdir()
         delivered = []
+        reports = {}
         for card in cards:
             unit = lock["units"][card.slot]
             redraw = whole_scene_reference(lock, unit)
@@ -360,13 +361,25 @@ def package_delivery(delivery_dir, lock, cards, chosen):
                 approval = by_path.get(path)
                 if approval is None or sha != approval["artifact"]["sha256"]:
                     raise check_set.TaskError("%s 的正式成图在验收后已改变" % path.name)
+                report_record = None
                 if strict_version("style", lock.get("rules_version")):
-                    from workflow_gate import GateError, review_image
+                    from workflow_gate import GateError, comparison_report, requires_comparison_report, review_image
                     try:
                         reviewer = review_image(path, sha, lock["producer"], approval.get("actual_review"),
                                                 lambda ref: check_file(lock, ref))
                         if reviewer != approval.get("reviewer"):
                             raise GateError("actual-image reviewer differs from export sign-off")
+                        if requires_comparison_report("style", lock.get("rules_version")):
+                            report, report_sha = comparison_report(approval["actual_review"], sha,
+                                                                  lambda ref: check_file(lock, ref))
+                            if report_sha not in reports:
+                                report_name = f"comparison-{report_sha}.html"
+                                report_bytes = report.read_bytes()
+                                if hashlib.sha256(report_bytes).hexdigest() != report_sha:
+                                    raise GateError("comparison report changed during delivery")
+                                (staged / report_name).write_bytes(report_bytes)
+                                reports[report_sha] = {"path": report_name, "sha256": report_sha}
+                            report_record = reports[report_sha]
                     except GateError as exc:
                         raise check_set.TaskError(f"{card.slot}/{label}: {exc}") from exc
                 target = staged / (f"{card.slot}-redraw.png" if redraw else path.name)
@@ -375,6 +388,8 @@ def package_delivery(delivery_dir, lock, cards, chosen):
                 size = expected_export_size(card, label, lock)
                 validate_export_size(target, size)
                 entry = {"slot": card.slot, "variant": label, "path": target.name, "size": size, "sha256": sha}
+                if report_record:
+                    entry["comparison_report"] = report_record
                 if redraw:
                     entry["finish"] = "whole_scene_redraw"
                 if (unit["route"] == "reference" and unit.get("scene_geometry")

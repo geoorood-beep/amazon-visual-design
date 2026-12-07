@@ -7,8 +7,8 @@ import sys
 from pathlib import Path
 
 SCHEMA = "uta-product-lock/v1"
-RULES_VERSION = {"style": "3.74", "video": "1.25"}
-STYLE_SPATIAL_VERSIONS = (RULES_VERSION["style"], "3.73", "3.72", "3.71", "3.70")
+RULES_VERSION = {"style": "3.75", "video": "1.25"}
+STYLE_SPATIAL_VERSIONS = (RULES_VERSION["style"], "3.74", "3.73", "3.72", "3.71", "3.70")
 STYLE_PROJECTED_VERSIONS = (*STYLE_SPATIAL_VERSIONS, "3.69")
 STYLE_GEOMETRY_VERSIONS = (*STYLE_PROJECTED_VERSIONS, "3.68", "3.67")
 STYLE_RULE_VERSIONS = (*STYLE_GEOMETRY_VERSIONS, "3.66")

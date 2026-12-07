@@ -25,3 +25,5 @@
 - `docs/` 和 `archive/` 只作旧规则和案例库。现行详则由 `UTA_STYLE_START.md` 指定，脚本清单中的案例图按图片附件读取。
 
 本文件只是入口，规则以 `UTA_STYLE.md` 为准。
+
+每轮产品图审核随图附[产品画面对照审核报告](AUDIT_REPORT.md)。
