@@ -7,10 +7,10 @@ import sys
 from pathlib import Path
 
 SCHEMA = "uta-product-lock/v1"
-RULES_VERSION = {"style": "3.76", "video": "1.44"}
+RULES_VERSION = {"style": "3.77", "video": "1.45"}
 OWN_WORKFLOW = "style"
 OWNER_REPO = {"style": "geoorood-beep/amazon-visual-design", "video": "geoorood-beep/utavideo"}
-STYLE_SPATIAL_VERSIONS = (RULES_VERSION["style"], "3.75", "3.74", "3.73", "3.72", "3.71", "3.70")
+STYLE_SPATIAL_VERSIONS = (RULES_VERSION["style"], "3.76", "3.75", "3.74", "3.73", "3.72", "3.71", "3.70")
 STYLE_PROJECTED_VERSIONS = (*STYLE_SPATIAL_VERSIONS, "3.69")
 STYLE_GEOMETRY_VERSIONS = (*STYLE_PROJECTED_VERSIONS, "3.68", "3.67")
 STYLE_RULE_VERSIONS = (*STYLE_GEOMETRY_VERSIONS, "3.66")

@@ -352,7 +352,8 @@ class FormalStillDeliveryTest(unittest.TestCase):
         self.assertEqual(published[0]["crop"], desktop_crop)
         self.assertTrue(published[0]["resampled"])
 
-    def test_current_redraw_packages_only_reviewed_raw_native_bytes(self):
+    def test_whole_scene_redraw_packages_only_reviewed_raw_native_bytes(self):
+        """Whole-scene redraw delivery from 3.72; 3.73+ add the workflow intake gate checked below."""
         from types import SimpleNamespace
 
         def write(name, record):
@@ -360,7 +361,7 @@ class FormalStillDeliveryTest(unittest.TestCase):
             path.write_text(json.dumps(record), encoding="utf-8")
             return self.file_ref(path)
 
-        self.write_lock(product_lock.RULES_VERSION["style"])
+        self.write_lock("3.72")
         data = json.loads(self.lock_path.read_text(encoding="utf-8"))
         row = data["units"]["P1"]
         data["assets"] = {"draft": {**self.file_ref(self.geometry), "id": "draft", "role": "scene", "version": "v1"}}
@@ -427,6 +428,15 @@ class FormalStillDeliveryTest(unittest.TestCase):
             with self.assertRaisesRegex(check_set.TaskError, "reviewed raw full-scene redraw"):
                 self.build()
             approval["artifact"] = self.file_ref(self.candidate)
+            current = product_lock.RULES_VERSION["style"]
+            self.set_task_version(current)
+            data["rules_version"] = current
+            save()
+            with self.assertRaisesRegex(check_set.TaskError, "workflow intake blocked"):
+                self.build()
+            self.assertFalse(self.delivery.exists())
+            self.set_task_version("3.72")
+            data["rules_version"] = "3.72"
             save()
             self.build()
         self.assertEqual((self.delivery / "P1-redraw.png").read_bytes(), self.candidate.read_bytes())

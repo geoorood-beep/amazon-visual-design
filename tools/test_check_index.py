@@ -501,25 +501,34 @@ class AutoAdvanceTest(unittest.TestCase):
 
     def test_guide_lists_what_is_not_asked(self):
         guide = self.read("UTA_STYLE.md")
-        self.assertIn("**只问五类，其余你定。**", guide)
-        decided = guide.split("**只问五类，其余你定。**")[1].split("**一类一张卡，管整套。**")[0]
+        header = "**五类必问，另有逐图细选。**"
+        self.assertIn(header, guide)
+        decided = guide.split(header)[1].split("**一类一张卡，管整套。**")[0]
+        self.assertIn("**不弹窗问**", decided)
         for item in ("`text_area`", "字体", "A+ 版本", "冲击力", "视角定位"):
             self.assertIn(item, decided)
         self.assertIn("**一类一张卡，管整套。**", guide)
+        skill = self.read("grok", "grok-UTAstyle-skill.md")
+        for text in (guide, skill):
+            self.assertNotIn("只问五类", text)
 
     def test_auto_advance_rules(self):
         guide = self.read("UTA_STYLE.md")
         skill = self.read("grok", "grok-UTAstyle-skill.md")
         self.assertIn("**自动推进：不卡住。**", guide)
-        for text in (guide, skill):
-            for marker in ("没回答的按★", "两次不成就跳过", "推定"):
-                self.assertIn(marker, text)
         self.assertIn("## 自动推进", skill)
+        self.assertIn("**没回答的不能默认。**", guide)
+        self.assertIn("未明确选择的必填项不得默认推进", skill)
+        for text in (guide, skill):
+            self.assertNotIn("没回答的按★", text)
+            for marker in ("两次不成就跳过", "推定"):
+                self.assertIn(marker, text)
 
     def test_baseline_is_stage_one(self):
         guide = self.read("UTA_STYLE.md")
         skill = self.read("grok", "grok-UTAstyle-skill.md")
-        self.assertIn("第一段：造型基准", guide)
+        self.assertIn("造型基准是整条流程的第一段", guide)
+        self.assertIn("**第一段结束才交任务单。**", guide)
         self.assertIn("**视角定位。**", guide)
         self.assertNotIn("用一张提问卡请用户确认草稿", guide)
         self.assertIn("视角定位", skill)

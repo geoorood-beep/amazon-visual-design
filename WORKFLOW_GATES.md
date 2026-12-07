@@ -14,7 +14,7 @@
 
 ### 图片（3.75 起）
 
-在产品锁保存 workflow_intake 和 workflow_task（实际批准的完整 UTA-TASK v2 文本的 {path, sha256}）。任务头写 product_lock: formal 和 rules_version: 3.76，每张卡显式写同一 SKU；用经核验的 v2 任务发卡，不用旧 v1 编译预览替代。choices 含 style、selling_points、scope、story、mood、per_image、hero_shots。确认单要让用户看见所选范围、卖点、逐图和主推镜头；确认对象采用任务头及按顺序的 card path/fields/references（style_subject）。卡片改了就重新确认，不能拿旧回执。
+在产品锁保存 workflow_intake 和 workflow_task（实际批准的完整 UTA-TASK v2 文本的 {path, sha256}）。任务头写 product_lock: formal 和 rules_version: 3.77，每张卡显式写同一 SKU；用经核验的 v2 任务发卡，不用旧 v1 编译预览替代。choices 含 style、selling_points、scope、story、mood、per_image、hero_shots。确认单要让用户看见所选范围、卖点、逐图和主推镜头；确认对象采用任务头及按顺序的 card path/fields/references（style_subject）。卡片改了就重新确认，不能拿旧回执。
 正式逐图检查用 check_set.py 和 check_card.py，成图继续走产品锁、构图数值、独立核对。review_form.py --delivery-dir 在复制成品前逐一解码，且要求 export.actual_review 对应同一成品、同一独立签收人，记录 product_geometry、scale_contact、style_light_depth、detail、placement_crop 五项。双端分别对各自真实成品记录。预览不是正式交付。
 
 图片验收和正式打包同时核对[产品画面对照审核报告](AUDIT_REPORT.md)与实际导出版本。
