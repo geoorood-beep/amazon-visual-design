@@ -7,8 +7,10 @@ import sys
 from pathlib import Path
 
 SCHEMA = "uta-product-lock/v1"
-RULES_VERSION = {"style": "3.75", "video": "1.25"}
-STYLE_SPATIAL_VERSIONS = (RULES_VERSION["style"], "3.74", "3.73", "3.72", "3.71", "3.70")
+RULES_VERSION = {"style": "3.76", "video": "1.44"}
+OWN_WORKFLOW = "style"
+OWNER_REPO = {"style": "geoorood-beep/amazon-visual-design", "video": "geoorood-beep/utavideo"}
+STYLE_SPATIAL_VERSIONS = (RULES_VERSION["style"], "3.75", "3.74", "3.73", "3.72", "3.71", "3.70")
 STYLE_PROJECTED_VERSIONS = (*STYLE_SPATIAL_VERSIONS, "3.69")
 STYLE_GEOMETRY_VERSIONS = (*STYLE_PROJECTED_VERSIONS, "3.68", "3.67")
 STYLE_RULE_VERSIONS = (*STYLE_GEOMETRY_VERSIONS, "3.66")
@@ -235,6 +237,9 @@ def load_lock(path, *, workflow, rules_version=None, sku=None, product_key=None)
     data = _dict(json.loads(path.read_text(encoding="utf-8")), "product lock")
     if data.get("schema") != SCHEMA or workflow not in RULES_VERSION or data.get("workflow") != workflow:
         raise LockError("unsupported lock schema or workflow")
+    if workflow != OWN_WORKFLOW:
+        raise LockError(f"{workflow} product locks are checked with {OWNER_REPO[workflow]} "
+                        "at the task's pinned commit")
     versions = STYLE_RULE_VERSIONS if workflow == "style" else (RULES_VERSION[workflow],)
     if rules_version is not None:
         versions = (rules_version,) if rules_version in versions else ()

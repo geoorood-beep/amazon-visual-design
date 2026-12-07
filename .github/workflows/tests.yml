@@ -1,0 +1,34 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pytest numpy pillow openpyxl
+      - run: python -m pytest -q tools scripts
+
+  shared:
+    # Needs a repository secret UTA_SYNC_TOKEN: a fine-grained token with read access to geoorood-beep/utavideo.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: amazon-visual-design
+      - uses: actions/checkout@v4
+        with:
+          repository: geoorood-beep/utavideo
+          token: ${{ secrets.UTA_SYNC_TOKEN }}
+          path: utavideo
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python amazon-visual-design/tools/check_shared.py --other utavideo

@@ -1,6 +1,6 @@
 # UTA Style
 
-版本 3.75（2026-12-07）。[本轮先读短入口](UTA_STYLE_START.md)，按任务读取本文件的对应详则。写任务、出图和验收沿用同一规范版本。
+版本 3.76（2026-12-07）。[本轮先读短入口](UTA_STYLE_START.md)，按任务读取本文件的对应详则。写任务、出图和验收沿用同一规范版本。
 
 「UTA style」「Uta Style」「Youta style」「有它风格」指的都是本文件。它与 `docs/`、`archive/` 里的任何旧文字冲突时，以本文件为准；那两个目录出图时不读。
 
@@ -1228,7 +1228,7 @@ card_version: 2
 ```
 
 - `UTA-TASK v2` 这一行必须有，前面最多一句给 Codex 的话。旧任务单 `UTA-TASK v1` 仍能校验，但只给整套警告，不做 2.6 的硬检查。
-- 正式任务在头部写 `product_lock: formal` 和 `rules_version: 3.75`。正式商品场景按[同机位 360° 模型与整图重绘](PROJECTED_CODEX.md)制作，原始成图逐张量测。旧任务单、样卡和创意预览按原来格式继续校验。
+- 正式任务在头部写 `product_lock: formal` 和 `rules_version: 3.76`。正式商品场景按[同机位 360° 模型与整图重绘](PROJECTED_CODEX.md)制作，原始成图逐张量测。旧任务单、样卡和创意预览按原来格式继续校验。
 - `style:` 写风格池的编号，整套一个，`full` 和 `patch` 都要写。选 ST02 时，随需要在对应的生活图位保留 `style_scope: lifestyle`；没标的图保持中性，不继承 ST02。
 - `impact:` 写冲击力 `calm`、`balanced` 或 `bold`（1.17），不写时是 `balanced`。
 - `accent:` 写科技特效的点缀色（英文颜色名或色值，比如 `soft blue`、`#3A7BFF`），整套一个，不写时是 `soft blue`（1.16）。
@@ -1454,7 +1454,7 @@ python tools/photo_sheet.py build --form outputs/<产品>/product_form_vNN.json
 
 仅使用经营中心当前已发布、已授权的入口。支持九机位的设计文稿按 1.18 槽位匹配方位，写入前检查文稿版本；建模素材应当作为非主图素材保存，同 SKU 已核验的同一文件可复用。接口、槽位或安全归档路径未开放时，不自造地址、不借别的分类、不宣称成功。这是工作流程规则，不授予权限，不授权把产品资料交给第三方。
 
-**旧版参考预览。** 以下步骤用于历史任务和创意预览。3.75 正式产品图按[同机位模型投影、整图重绘和原图验收](PROJECTED_CODEX.md)制作。
+**旧版参考预览。** 以下步骤用于历史任务和创意预览。3.76 正式产品图按[同机位模型投影、整图重绘和原图验收](PROJECTED_CODEX.md)制作。
 
 1. `check_set.py` 照常查整套，把每张卡要的角度写进 `jobs.json`，并当场打开 Blender 一次，把没渲染过的角度全部渲染完（每个角度几秒钟，同角度复用），存在 `outputs/<产品>/renders/`。不用另跑命令。渲染出错只打 WARN，照常往下：可以再跑 `python tools/render_refs.py run --product <产品>`，还不行这些卡照常生成。只想列角度不渲染，加 `--no-render`。
 2. 每张卡照 `check_card.py` 打印的 PRODUCT SOURCE：形状参考图第一个附上，再附实拍；整张图照提示词生成，产品以外的东西（场景、光、粮食、水、特效）和准确的颜色质感都由生成来做。一张接一张连续生成，中间不停下来比对。
