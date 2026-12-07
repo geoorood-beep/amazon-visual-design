@@ -10,10 +10,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: pip install pytest numpy pillow openpyxl
+      - name: Version raised and recorded everywhere
+        run: python tools/uta_core.py version --base "${{ github.event.pull_request.base.sha || github.event.before }}"
       - run: python -m pytest -q tools scripts
 
   core:
@@ -23,6 +27,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: amazon-visual-design
+      - name: UTA_SYNC_TOKEN present
+        env:
+          TOKEN: ${{ secrets.UTA_SYNC_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "::error::缺少仓库密钥 UTA_SYNC_TOKEN。在 amazon-visual-design 的 Settings → Secrets and variables → Actions → Repository secrets 添加，令牌需能读取 geoorood-beep/product。"
+            exit 1
+          fi
       - uses: actions/checkout@v4
         with:
           repository: geoorood-beep/product

@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 
 from doc_links import broken_links  # noqa: E402
+from uta_core import version_problems  # noqa: E402
 
 
 def read(*parts):
@@ -26,6 +27,9 @@ def labels(text):
 
 
 class DocStructureTest(unittest.TestCase):
+    def test_version_is_the_same_everywhere_and_in_the_changelog(self):
+        self.assertEqual(version_problems(ROOT), [])
+
     def test_relative_links_resolve(self):
         self.assertEqual(broken_links(ROOT), [])
 

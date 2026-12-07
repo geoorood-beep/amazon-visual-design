@@ -1,5 +1,12 @@
 # 版本记录
 
+## v3.79 — 2026-12-07
+
+- 升版本改用 `python tools/uta_core.py bump`：一次改好全部 7 处版本号（入口、短入口、README、`WORKFLOW_GATES.md`、`RULES_VERSION` 等）并在本文件开新条目。
+- 新增 `tools/uta_core.py version`：核对每处版本号一致、CHANGELOG 已写、版本比上次推送高。CI 和测试都运行它。
+- CI 缺少 `UTA_SYNC_TOKEN` 时直接给出中文说明。
+- `AGENTS.md` 维护说明改为「升级版本」逐步清单，供 Codex 照做。
+
 ## v3.78 — 2026-12-07
 
 - 共用文件改由 [UTA Core](https://github.com/geoorood-beep/product/blob/main/uta-core/README.md) 统一维护，本仓库保留同字节副本；`tools/uta_core.py` 负责同步和核对，CI 每次推送核对一次。原 `check_shared.py` 停用。

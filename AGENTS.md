@@ -28,4 +28,15 @@
 
 每轮产品图审核随图附[产品画面对照审核报告](AUDIT_REPORT.md)。
 
-维护：发版时同步改 `UTA_STYLE.md`、`UTA_STYLE_START.md`、`README.md` 的版本和 `tools/product_lock.py` 的 `RULES_VERSION`，并在 `CHANGELOG.md` 顶部写条目。`tools/uta_core.py` 列出的共用文件先在 [UTA Core](https://github.com/geoorood-beep/product/blob/main/uta-core/README.md) 修改，再用 `python tools/uta_core.py sync --core <product 检出>/uta-core` 同步。
+## 升级版本（给 Codex 和人工维护者）
+
+每次推送到 main 都是一个新版本。按顺序做，任一步报错就先修好，不要跳过或改检查：
+
+1. 改内容前先读 `CHANGELOG.md` 最上面一条，确认 main 当前版本。
+2. 要改的文件在 [UTA Core 清单](https://github.com/geoorood-beep/product/blob/main/uta-core/manifest.json) 里时（共用文件），不要只改本仓库：先改 `product/uta-core`，再运行 `python tools/uta_core.py sync --core <product 检出>/uta-core`；两个仓库都要同步并各自升版本。拿不到 product 仓库时，在回报里写明，不要直接改副本。
+3. 运行 `python tools/uta_core.py bump`。它会把所有写版本号的位置改成下一版，并在 `CHANGELOG.md` 顶部加一条占位。不要手改版本号。
+4. 把 CHANGELOG 占位换成本版改了什么，每条一行。
+5. 运行 `python tools/uta_core.py version --base origin/main`，再运行全部测试（`python -m pytest -q tools scripts`）。测试失败时，先判断是规则本身改了还是写错了：规则改了就按现行文档改测试，并在 CHANGELOG 写明；不要为了通过而删测试或放宽检查。
+6. 一次提交，提交说明以「UTA Style <新版本>:」开头。推送后看 GitHub Actions 的 tests 两项都通过。
+
+CI 也会做第 5 步：版本没升、某处版本号不一致、CHANGELOG 没写或共用文件和 UTA Core 不一致，都会失败。`core` 一项需要仓库密钥 `UTA_SYNC_TOKEN`（能读 geoorood-beep/product）；报「缺少仓库密钥」时由仓库管理员在 Settings → Secrets and variables → Actions 添加，Codex 不处理密钥。

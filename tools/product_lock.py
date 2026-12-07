@@ -8,7 +8,7 @@ from pathlib import Path
 
 SCHEMA = "uta-product-lock/v1"
 # Only this repository's own workflow; UTA Video locks are checked in geoorood-beep/utavideo.
-RULES_VERSION = {"style": "3.78"}
+RULES_VERSION = {"style": "3.79"}
 OWN_WORKFLOW = "style"
 OWNER_REPO = {"style": "geoorood-beep/amazon-visual-design", "video": "geoorood-beep/utavideo"}
 
