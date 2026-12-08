@@ -26,6 +26,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import icons as icon_lib  # noqa: E402
+from control_table import ControlError, check_operations, parse_operation  # noqa: E402
 import style_product  # noqa: E402
 
 CAMERAS = {
@@ -115,7 +116,7 @@ MODULE_KEYS = [
     "headline", "subtitle", "hero_number", "panels", "lines", "refs",
 ]
 OPTIONAL_KEYS = ["module", "label", "panels", "lines", "edition", "tone", "eyebrow", "fix", "seam", "product_source",
-                 "render_ref", "product_lock", "sku", "product_library_sha256", "product_library_commit"]
+                 "render_ref", "product_lock", "sku", "product_library_sha256", "product_library_commit", "operation"]
 ALL_KEYS = set(IMAGE_KEYS) | set(MODULE_KEYS) | set(OPTIONAL_KEYS)
 ENGLISH_FIELDS = [
     "evidence", "human_action", "pet", "pet_action", "scene", "light",
@@ -129,6 +130,10 @@ MAX_FIX_WORDS = 25  # review rework note (UTA_STYLE 2.4, 4.5)
 SLOT = re.compile(r"(M1|S[1-9]|P[1-8])([a-d]?)")
 CJK = re.compile(r"[　-〿㐀-鿿＀-￯]")
 NUMBER = re.compile(r"\d+(?:[.,]\d+)?")
+# A hand working a control: a press verb aimed at a button/key/switch, or a control word on its own.
+OPERATING = re.compile(
+    r"\b(?:press\w*|push\w*|tap\w*|flip\w*|turn\w*|slid\w*)\b[^.;]*\b(?:button|key|switch|panel|knob|dial)s?\b"
+    r"|\b(?:buttons?|toggles?|knobs?|dials?|keypad)\b|\b(?:plug(?:s|ged|ging)?\s+in|unplug\w*)\b", re.I)
 DIRECTION = re.compile(r"\b(left|right|behind|back|rear|front|side|above|overhead)\b", re.I)
 
 
@@ -548,6 +553,22 @@ def card_library(fields, refs, lock):
     return library
 
 
+def check_card_operation(fields, library):
+    """A card showing a hand on a control names it from the SKU's confirmed control table (UTA_STYLE 1.19)."""
+    operation = fields.get("operation")
+    if is_none(operation):
+        action = fields.get("human_action")
+        if not is_none(action) and OPERATING.search(action):
+            return ["human_action operates a control; add 'operation: <control id> <gesture>' "
+                    "from the product control table (UTA_STYLE.md 1.19)"]
+        return []
+    try:
+        check_operations(library, [parse_operation(operation)])
+    except ControlError as exc:
+        return [f"operation: {exc}"]
+    return []
+
+
 def validate(path, index, *, lock=None, parsed=None):
     """Return (errors, warnings, context). context is None when the card is unusable."""
     fields, refs, errors = parsed if parsed is not None else parse_card(path)
@@ -603,6 +624,7 @@ def validate(path, index, *, lock=None, parsed=None):
                 errors.append(f"{look['library'].sku}: use the shared product library for approved geometry")
         except (ValueError, OSError) as exc:
             errors.append(str(exc))
+    errors.extend(check_card_operation(fields, look.get("library")))
     render_ref = (fields.get("render_ref") or "").split("|")[0].strip()
     if source == "render_ref" and not render_ref:
         errors.append("product_source: render_ref needs a render_ref line (written by check_set.py)")

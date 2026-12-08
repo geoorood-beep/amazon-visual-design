@@ -730,3 +730,23 @@ class TaskSheetTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OperationCardTest(unittest.TestCase):
+    """A hand on a control needs 'operation:' from the SKU's confirmed control table (UTA_STYLE.md 1.19)."""
+
+    def test_a_press_without_operation_is_rejected(self):
+        fields = {"human_action": "One adult finger pressing the power button on the pump head"}
+        self.assertTrue(any("operation" in e for e in check_card.check_card_operation(fields, None)))
+
+    def test_ordinary_hands_and_a_water_tap_are_not_operations(self):
+        for action in ("One hand of an adult steadying the rim of the basin under the running tap", "none"):
+            self.assertEqual(check_card.check_card_operation({"human_action": action}, None), [], action)
+
+    def test_operation_needs_the_exact_sku_library(self):
+        errors = check_card.check_card_operation({"human_action": "none", "operation": "power short_press"}, None)
+        self.assertTrue(any("exact SKU" in e for e in errors), errors)
+
+    def test_operation_must_be_control_and_gesture(self):
+        errors = check_card.check_card_operation({"operation": "press the power key"}, None)
+        self.assertTrue(any("<control id> <gesture>" in e for e in errors), errors)

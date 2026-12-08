@@ -1,5 +1,12 @@
 # 版本记录
 
+## v3.80 — 2026-12-07
+
+- 新增 1.19「手按按键：只按按键表里确认过的键」：图位卡用 `operation: <按键 id> <手势>` 写按哪个键，按键 id、位置和手势取自产品库的[按键表](https://github.com/geoorood-beep/product/blob/main/visual-workflows/control-table-v1.md)；没有确认过的按键表就不做这张图，指示标识不能当按键，位置不写画面左右。
+- `check_card.py`：`human_action` 写了按键、开关、插拔却没有 `operation`，或 `operation` 和按键表对不上时不通过。
+- UTA Core 新增共用工具 `tools/control_table.py`（按键表检查）及其测试。
+- Grok skill：手按按键的图按按键表写，缺表时在确认单写「缺按键表」。
+
 ## v3.79 — 2026-12-07
 
 - 升版本改用 `python tools/uta_core.py bump`：一次改好全部 7 处版本号（入口、短入口、README、`WORKFLOW_GATES.md`、`RULES_VERSION` 等）并在本文件开新条目。
