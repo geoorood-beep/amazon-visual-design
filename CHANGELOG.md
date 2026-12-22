@@ -1,5 +1,9 @@
 # 版本记录
 
+## v3.81 — 2026-12-22
+
+- 短入口和 `AGENTS.md` 写明：只给视频用的场景、人物、宠物和道具图归 UTA Video 的[场景资产](https://github.com/geoorood-beep/utavideo/blob/main/workflow/non-product/script-to-scene-assets/SKILL.md)流程（UTA Video 1.55 起）。本仓库只提供选项池；同一张图当商品图使用时仍按 UTA Style 从头走。
+
 ## v3.80 — 2026-12-07
 
 - 新增 1.19「手按按键：只按按键表里确认过的键」：图位卡用 `operation: <按键 id> <手势>` 写按哪个键，按键 id、位置和手势取自产品库的[按键表](https://github.com/geoorood-beep/product/blob/main/visual-workflows/control-table-v1.md)；没有确认过的按键表就不做这张图，指示标识不能当按键，位置不写画面左右。

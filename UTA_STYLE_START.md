@@ -1,6 +1,6 @@
 # UTA Style｜出图短入口
 
-版本 3.80（2026-12-07）。按本轮任务选读下表，序号和行号对应同版本的 [UTA_STYLE 详则](UTA_STYLE.md)。
+版本 3.81（2026-12-22）。按本轮任务选读下表，序号和行号对应同版本的 [UTA_STYLE 详则](UTA_STYLE.md)。
 
 ## 先选做法
 
@@ -21,13 +21,15 @@
 
 白场功能演示选 [ST09](references/styles/ST09_white_studio.md)，按图位查布光、机位和原始案例。
 
+**视频用的资产图不在这里做。** 只给视频用的场景、人物、宠物和道具图，走 UTA Video 的[场景资产](https://github.com/geoorood-beep/utavideo/blob/main/workflow/non-product/script-to-scene-assets/SKILL.md)，按它的[资产登记与状态](https://github.com/geoorood-beep/utavideo/blob/main/JIMENG_CANVAS.md#资产登记与状态)验收和锁定。本仓库只提供 `pools/` 里的风格、场景、人物和宠物选项，视频侧记录所选编号（如 `SC03`、`HP05`、`PT07`）和本仓库的提交。同一张图要当主图、副图或 A+ 使用时，按本页从头走一遍，视频侧的签收不能代替。
+
 新做多图且新风格、接触遮挡、细节或双端裁切难把握时，先按[出图步骤](UTA_STYLE.md#32-固定步骤)第 3 步试代表图。
 
 产品出镜的任务先按准确 SKU 和配置运行[共用产品库查询](PRODUCT_LOCK.md#共用产品库接入)，记录来源与版本。库内已有 SKU 时固定批准素材，确认未入库才走设计文稿。
 
 正式参考生图的图位按[同机位 360° 模型、整图重绘和复核](PROJECTED_CODEX.md)登记尺寸、相机、裁切与部件可见性，覆盖 M1、白底棚拍、副图与 A+ 单场景。
 
-## 3.80 调用规则与交付
+## 3.81 调用规则与交付
 
 生成式产品场景由同机位 360° 模型参考驱动，提交完整重绘原图并量测复核。详见[正式出图步骤](PROJECTED_CODEX.md)。
 需要复用已审的试点构图时，按[批准的试点参考](PRODUCT_LOCK.md#批准的试点参考)显式指定发布编号和同款 SKU。

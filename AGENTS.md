@@ -20,6 +20,7 @@
 - 普通参考图预览使用 3D 模型时按 `UTA_STYLE.md` 1.18 和 3.10 做，提交前用 `shape_check.py batch` 查外形。
 - **已委托的九机位套图**按 `UTA_STYLE.md` 3.10 确认并归档，读回本轮约定的文件。现有九机位用于辅助核对材质、部件及状态，新图位由 360° 模型计算机位。
 - 用户说「入库产品视频」：按 `UTA_STYLE.md` 3.7 抽帧、按状态和朝向挑图登记，起草产品卡的「产品状态」「事实的画面要求」两节，等用户确认。视频本身不放进仓库。
+- 用户要做只给视频用的场景、人物、宠物或道具图：不在本仓库出图，按 [UTA Style 短入口](UTA_STYLE_START.md#本轮读哪些)的说明转到 UTA Video。
 - 用户说「入库新案例」：按 `UTA_STYLE.md` 3.6 做，逐张打开 `references/inbox/` 里的图，写好拆解再登记进 `references/INDEX.csv`。这一节可以写 `docs/uta_style_v3/assets/key/`。
 - 「UTA style」「Uta Style」「Youta style」「有它风格」指的都是 `UTA_STYLE.md`，不是 `docs/UTA_STYLE_STANDARD.md`。
 - `docs/` 和 `archive/` 只作旧规则和案例库。现行详则由 `UTA_STYLE_START.md` 指定，脚本清单中的案例图按图片附件读取。
