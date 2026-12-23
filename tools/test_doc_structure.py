@@ -52,6 +52,15 @@ class DocStructureTest(unittest.TestCase):
             with self.subTest(reference=name):
                 self.assertTrue(any(name in label for label in guide_labels), f"no section or label named {name}")
 
+    def test_pet_pose_gate_is_routed_and_contains_all_four_checks(self):
+        for path in ("UTA_STYLE_START.md", "UTA_STYLE.md"):
+            self.assertIn("](PET_POSE.md)", read(path))
+        pose = read("PET_POSE.md")
+        for label in ("犬种／个体体型", "骨骼姿态", "产品尺寸与外观", "同框比例及接触"):
+            with self.subTest(check=label):
+                self.assertIn("| " + label + " |", pose)
+        self.assertIn("](AUDIT_REPORT.md)", pose)
+
     def test_star_is_never_a_silent_default(self):
         for name, text in (("UTA_STYLE.md", read("UTA_STYLE.md")), ("skill", read("grok", "grok-UTAstyle-skill.md"))):
             with self.subTest(document=name):

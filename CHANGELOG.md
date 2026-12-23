@@ -1,5 +1,9 @@
 # 版本记录
 
+## v3.82 — 2026-12-23
+
+- 新增 [宠物体态、动作与产品比例](PET_POSE.md)：宠物与产品同框先锁个体骨骼、姿态基准及同款产品投影。犬种体型、骨骼姿态、产品尺寸与同框比例四项独立签收；无证据、驼背/异常颈腿或交互穿插退回，修订保留已通过部分。短入口与详则直接指向该强制检查。 新增文档路由回归测试，不将文档检查冒充画面验收。
+
 ## v3.81 — 2026-12-22
 
 - 短入口和 `AGENTS.md` 写明：只给视频用的场景、人物、宠物和道具图归 UTA Video 的[场景资产](https://github.com/geoorood-beep/utavideo/blob/main/workflow/non-product/script-to-scene-assets/SKILL.md)流程（UTA Video 1.55 起）。本仓库只提供选项池；同一张图当商品图使用时仍按 UTA Style 从头走。
